@@ -24,8 +24,10 @@ step. The examples use these placeholders:
 
 ## 1. UniFi accounts
 
-Create a local UniFi account per person, as in [Step 1](https://github.com/Jaturu/phantasma/blob/main/docs/setup.md#step-1-create-a-unifi-account-per-person) of the phantasma guide. With automatic accounts (see
-[provisioning.md](provisioning.md)) create only the provisioner.
+Automatic accounts are recommended. With them, create only the staff role and
+the provisioning account, then follow [Automatic accounts](provisioning.md).
+For hand-made accounts, create a local UniFi account per person, as in
+[Step 1](https://github.com/Jaturu/phantasma/blob/main/docs/setup.md#step-1-create-a-unifi-account-per-person) of the phantasma guide.
 
 ## 2. Identity provider
 
