@@ -1,0 +1,272 @@
+{{- include "phantasma.validate" . }}
+{{- $v := .Values }}
+{{- $p := $v.provision }}
+{{- $d := $p.directory }}
+{{- $source := $v.passwords.source }}
+{{- $hasAccounts := include "phantasma.hasAccounts" . }}
+{{- $hasRoleMap := include "phantasma.hasRoleMap" . }}
+{{- $dirToken := include "phantasma.directoryToken" . }}
+{{- $dirKeycloak := and $p.enabled (eq $d.type "keycloak") }}
+{{- $dirFile := and $p.enabled (eq $d.type "file") }}
+{{- $webhook := and $p.enabled $p.superAdmin.notifyWebhook.existingSecret }}
+{{- $optional := dict
+      "OIDC_SCOPES" $v.oidc.scopes
+      "OIDC_EMAIL_CLAIM" $v.oidc.emailClaim
+      "OIDC_NAME_CLAIM" $v.oidc.nameClaim
+      "OIDC_GROUPS_CLAIM" $v.oidc.groupsClaim
+      "REQUIRED_GROUP" $v.requiredGroup }}
+{{- if eq $source "vault" }}
+{{- $_ := set $optional "VAULT_AUTH_MOUNT" $v.passwords.vault.authMount }}
+{{- $_ := set $optional "VAULT_KV_MOUNT" $v.passwords.vault.kvMount }}
+{{- $_ := set $optional "VAULT_PATH_PREFIX" $v.passwords.vault.pathPrefix }}
+{{- end }}
+{{- if $p.enabled }}
+{{- $_ := set $optional "PROVISIONER_PASSWORD_KEY" $p.provisionerPasswordKey }}
+{{- $_ := set $optional "PROVISION_ROLE" $p.role }}
+{{- $_ := set $optional "PROVISION_PREFIX" $p.prefix }}
+{{- $_ := set $optional "RECONCILE_INTERVAL" $p.reconcileInterval }}
+{{- $_ := set $optional "SUPER_ADMIN_MODE" $p.superAdmin.mode }}
+{{- $_ := set $optional "OWNER_USERNAME" $p.superAdmin.ownerUsername }}
+{{- $_ := set $optional "OWNER_PASSWORD_KEY" $p.superAdmin.ownerPasswordKey }}
+{{- $_ := set $optional "DIRECTORY_URL" $d.url }}
+{{- if eq $d.type "keycloak" }}
+{{- $_ := set $optional "DIRECTORY_REALM" $d.realm }}
+{{- $_ := set $optional "DIRECTORY_CLIENT_ID" $d.clientId }}
+{{- end }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "phantasma.fullname" . }}
+  labels:
+    {{- include "phantasma.labels" . | nindent 4 }}
+spec:
+  replicas: {{ $v.replicaCount }}
+  {{- if or $p.enabled $v.passwords.files.existingClaim }}
+  # One pod at a time: provisioning and a writable volume must not run twice.
+  strategy:
+    type: Recreate
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "phantasma.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "phantasma.selectorLabels" . | nindent 8 }}
+        {{- with $v.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- $inlineConfig := or $v.accounts.map (and $p.enabled $p.roleMap.rules) }}
+      {{- if or $v.podAnnotations $inlineConfig }}
+      annotations:
+        {{- if $inlineConfig }}
+        # Both files are read only at startup.
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- end }}
+        {{- with $v.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "phantasma.serviceAccountName" . }}
+      automountServiceAccountToken: {{ eq $source "kubernetes" }}
+      enableServiceLinks: false
+      {{- with $v.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $v.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      securityContext:
+        {{- toYaml $v.podSecurityContext | nindent 8 }}
+      containers:
+        - name: phantasma
+          image: {{ include "phantasma.imageRef" . }}
+          imagePullPolicy: {{ $v.image.pullPolicy }}
+          env:
+            - { name: EXTERNAL_URL, value: {{ $v.externalUrl | quote }} }
+            - { name: UNIFI_URL, value: {{ $v.unifi.url | quote }} }
+            - { name: UNIFI_HOST, value: {{ default (include "phantasma.externalHost" .) $v.unifi.host | quote }} }
+            - { name: OIDC_ISSUER, value: {{ $v.oidc.issuer | quote }} }
+            - { name: OIDC_CLIENT_ID, value: {{ $v.oidc.clientId | quote }} }
+            - { name: OIDC_CLIENT_SECRET_FILE, value: /etc/phantasma/oidc/client-secret }
+            - { name: GATEWAY_CERT_NAME, value: {{ $v.gatewayCertName | quote }} }
+            - { name: ROOT_CA_FILE, value: /etc/phantasma/ca/ca.crt }
+            - { name: TLS_CERT_FILE, value: /etc/phantasma/tls/tls.crt }
+            - { name: TLS_KEY_FILE, value: /etc/phantasma/tls/tls.key }
+            - { name: LISTEN_ADDR, value: ":8443" }
+            - { name: HEALTH_ADDR, value: ":8081" }
+            {{- if $hasAccounts }}
+            - { name: ACCOUNTS_FILE, value: /etc/phantasma/accounts/accounts.json }
+            {{- end }}
+            - { name: PASSWORD_SOURCE, value: {{ $source }} }
+            {{- if eq $source "files" }}
+            - { name: PASSWORDS_DIR, value: /etc/phantasma/passwords }
+            {{- else if eq $source "kubernetes" }}
+            - { name: PASSWORDS_SECRET, value: {{ $v.passwords.kubernetes.secretName | quote }} }
+            {{- else if eq $source "vault" }}
+            - { name: VAULT_ADDR, value: {{ $v.passwords.vault.addr | quote }} }
+            - { name: VAULT_ROLE, value: {{ $v.passwords.vault.role | quote }} }
+            - { name: VAULT_JWT_FILE, value: /var/run/secrets/vault/token }
+            {{- end }}
+            {{- if $p.enabled }}
+            - { name: PROVISION, value: "true" }
+            - { name: PROVISIONER_USERNAME, value: {{ $p.provisionerUsername | quote }} }
+            - { name: DIRECTORY, value: {{ $d.type }} }
+            {{- if $hasRoleMap }}
+            - { name: ROLE_MAP_FILE, value: /etc/phantasma/role-map/role-map.json }
+            {{- end }}
+            {{- if $dirToken }}
+            - { name: DIRECTORY_TOKEN_FILE, value: /etc/phantasma/directory/token }
+            {{- end }}
+            {{- if $dirKeycloak }}
+            - { name: DIRECTORY_CLIENT_SECRET_FILE, value: /etc/phantasma/directory/client-secret }
+            {{- end }}
+            {{- if $dirFile }}
+            - { name: DIRECTORY_FILE, value: /etc/phantasma/directory-file/directory.json }
+            {{- end }}
+            {{- if $webhook }}
+            - name: NOTIFY_WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $p.superAdmin.notifyWebhook.existingSecret }}
+                  key: {{ $p.superAdmin.notifyWebhook.key }}
+            {{- end }}
+            {{- end }}
+            {{- range $k := keys $optional | sortAlpha }}
+            {{- with index $optional $k }}
+            - { name: {{ $k }}, value: {{ . | quote }} }
+            {{- end }}
+            {{- end }}
+            {{- with $v.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - { name: https, containerPort: 8443, protocol: TCP }
+            - { name: health, containerPort: 8081, protocol: TCP }
+          readinessProbe:
+            httpGet: { path: /, port: health }
+          livenessProbe:
+            httpGet: { path: /, port: health }
+          {{- with $v.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            {{- toYaml $v.securityContext | nindent 12 }}
+          volumeMounts:
+            - { name: oidc, mountPath: /etc/phantasma/oidc, readOnly: true }
+            - { name: ca, mountPath: /etc/phantasma/ca, readOnly: true }
+            - { name: tls, mountPath: /etc/phantasma/tls, readOnly: true }
+            {{- if $hasAccounts }}
+            - { name: accounts, mountPath: /etc/phantasma/accounts, readOnly: true }
+            {{- end }}
+            {{- if eq $source "files" }}
+            - { name: passwords, mountPath: /etc/phantasma/passwords, readOnly: {{ not $v.passwords.files.existingClaim }} }
+            {{- else if eq $source "vault" }}
+            - { name: vault-token, mountPath: /var/run/secrets/vault, readOnly: true }
+            {{- end }}
+            {{- if $hasRoleMap }}
+            - { name: role-map, mountPath: /etc/phantasma/role-map, readOnly: true }
+            {{- end }}
+            {{- if or $dirToken $dirKeycloak }}
+            - { name: directory, mountPath: /etc/phantasma/directory, readOnly: true }
+            {{- end }}
+            {{- if $dirFile }}
+            - { name: directory-file, mountPath: /etc/phantasma/directory-file, readOnly: true }
+            {{- end }}
+            {{- with $v.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        # defaultMode 288 is 0440: owner and the pod group (fsGroup) only.
+        - name: oidc
+          secret:
+            secretName: {{ $v.oidc.clientSecret.existingSecret }}
+            defaultMode: 288
+            items: [{ key: {{ $v.oidc.clientSecret.key | quote }}, path: client-secret }]
+        - name: ca
+          {{- if $v.tls.ca.configMap }}
+          configMap:
+            name: {{ $v.tls.ca.configMap }}
+            items: [{ key: {{ $v.tls.ca.key | quote }}, path: ca.crt }]
+          {{- else }}
+          secret:
+            secretName: {{ $v.tls.ca.secret }}
+            defaultMode: 288
+            items: [{ key: {{ $v.tls.ca.key | quote }}, path: ca.crt }]
+          {{- end }}
+        - name: tls
+          secret:
+            secretName: {{ include "phantasma.tlsSecretName" . }}
+            defaultMode: 288
+            items:
+              - { key: tls.crt, path: tls.crt }
+              - { key: tls.key, path: tls.key }
+        {{- if $hasAccounts }}
+        - name: accounts
+          configMap:
+            name: {{ include "phantasma.accountsConfigMap" . }}
+            items: [{ key: {{ $v.accounts.key | quote }}, path: accounts.json }]
+        {{- end }}
+        {{- if eq $source "files" }}
+        - name: passwords
+          {{- if $v.passwords.files.existingClaim }}
+          persistentVolumeClaim:
+            claimName: {{ $v.passwords.files.existingClaim }}
+          {{- else }}
+          secret:
+            secretName: {{ $v.passwords.files.existingSecret }}
+            defaultMode: 288
+          {{- end }}
+        {{- else if eq $source "vault" }}
+        - name: vault-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  audience: {{ $v.passwords.vault.audience | quote }}
+                  expirationSeconds: {{ int $v.passwords.vault.tokenExpirationSeconds }}
+        {{- end }}
+        {{- if $hasRoleMap }}
+        - name: role-map
+          configMap:
+            name: {{ include "phantasma.roleMapConfigMap" . }}
+            items: [{ key: {{ $p.roleMap.key | quote }}, path: role-map.json }]
+        {{- end }}
+        {{- if $dirToken }}
+        - name: directory
+          secret:
+            secretName: {{ $d.token.existingSecret }}
+            defaultMode: 288
+            items: [{ key: {{ $d.token.key | quote }}, path: token }]
+        {{- else if $dirKeycloak }}
+        - name: directory
+          secret:
+            secretName: {{ $d.clientSecret.existingSecret }}
+            defaultMode: 288
+            items: [{ key: {{ $d.clientSecret.key | quote }}, path: client-secret }]
+        {{- end }}
+        {{- if $dirFile }}
+        - name: directory-file
+          configMap:
+            name: {{ $d.file.existingConfigMap }}
+            items: [{ key: {{ $d.file.key | quote }}, path: directory.json }]
+        {{- end }}
+        {{- with $v.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with $v.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $v.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $v.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

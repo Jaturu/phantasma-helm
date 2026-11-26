@@ -1,0 +1,88 @@
+# Pull-request and main-branch checks: the same layers as `make test-all`,
+# plus the source scan the release relies on.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HELM_VERSION: v4.3.1
+  HELM_UNITTEST_VERSION: v1.0.3
+  HELM_DOCS_VERSION: 1.14.2
+  KUBECONFORM_VERSION: v0.8.0
+  # Trivy and Grype with their databases, rebuilt nightly.
+  SCANNERS_IMAGE: ghcr.io/jaturu/scanners:slim
+
+jobs:
+  # ------------------------------------------------------------------ lint
+  lint:
+    name: shellcheck
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      # shellcheck ships on the runner image.
+      - name: shellcheck
+        run: shellcheck --version | head -2 && make lint-files
+
+  # ----------------------------------------------------------------- chart
+  chart:
+    name: lint, unit, schema, docs, misconfig
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0   # ct lint compares against the target branch
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e  # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - name: Install test tools
+        run: |
+          helm plugin install https://github.com/helm-unittest/helm-unittest \
+            --version "$HELM_UNITTEST_VERSION" --verify=false
+          curl -fsSL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
+            | sudo tar xz -C /usr/local/bin kubeconform
+          curl -fsSL "https://github.com/norwoodj/helm-docs/releases/download/v${HELM_DOCS_VERSION}/helm-docs_${HELM_DOCS_VERSION}_Linux_x86_64.tar.gz" \
+            | sudo tar xz -C /usr/local/bin helm-docs
+
+      - name: Lint
+        run: make lint
+
+      - name: Template unit tests
+        run: make test-unit
+
+      - name: Schema validation
+        run: make test-schema
+
+      - name: Chart README is up to date
+        run: make docs-check
+
+      - name: Pull the scanners image
+        run: |
+          docker pull --quiet "$SCANNERS_IMAGE"
+          ref="$(docker inspect --format '{{index .RepoDigests 0}}' "$SCANNERS_IMAGE")"
+          echo "SCANNERS_REF=${ref}" >> "$GITHUB_ENV"
+          SCANNERS_REF="$ref" scripts/scan.sh sh -c 'trivy --version && grype version'
+
+      # Renders the chart and checks it and the workflows for misconfiguration,
+      # and the whole tree for committed secrets.
+      - name: Trivy source scan (secrets and misconfig)
+        run: scripts/scan.sh trivy fs --scanners secret,misconfig --severity HIGH,CRITICAL --exit-code 1 .
+
+      - name: ct lint (version bump, Chart.yaml schema, yamllint)
+        if: github.event_name == 'pull_request'
+        uses: helm/chart-testing-action@720270857a28afd41e2426521a7801db09e9b510  # v2.9.0
+      - if: github.event_name == 'pull_request'
+        run: ct lint --config ct.yaml --target-branch "${{ github.base_ref }}"

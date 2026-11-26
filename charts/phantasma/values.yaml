@@ -1,0 +1,337 @@
+# Default values for phantasma. Settings map to the environment variables in
+# the phantasma configuration reference (docs/configuration.md). An empty optional value leaves the app's own default.
+
+# -- Override the chart name in resource names.
+nameOverride: ""
+# -- Override the full resource name prefix.
+fullnameOverride: ""
+
+image:
+  # -- phantasma image.
+  repository: ghcr.io/jaturu/phantasma
+  # -- Image tag. Defaults to the chart's `appVersion`. Use a released version, never a moving tag.
+  tag: ""
+  # -- Image digest (`sha256:...`). Takes precedence over `tag`.
+  digest: ""
+  # -- Image pull policy.
+  pullPolicy: IfNotPresent
+
+# -- Image pull secrets, for example `[{ name: regcred }]`.
+imagePullSecrets: []
+
+# -- Number of pods. Sign-in state lives in a browser cookie, so more than one works without
+# provisioning. Must be 1 with `provision.enabled` or a writable password volume.
+replicaCount: 1
+
+# -- Required. Public console URL, `https://` only (`EXTERNAL_URL`). The redirect URI is
+# `<externalUrl>/sso/callback`.
+externalUrl: ""
+
+unifi:
+  # -- Required. UniFi web UI as reachable from phantasma, for example the UniFi chart's web UI
+  # Service (`UNIFI_URL`).
+  url: ""
+  # -- Host header sent to UniFi (`UNIFI_HOST`). Defaults to the host of `externalUrl`.
+  host: ""
+
+oidc:
+  # -- Required. OIDC issuer URL (`OIDC_ISSUER`). Must match the token's `iss` exactly.
+  issuer: ""
+  # -- Required. OIDC client ID (`OIDC_CLIENT_ID`).
+  clientId: ""
+  clientSecret:
+    # -- Required. Secret holding the OIDC client secret. Not created by the chart.
+    existingSecret: ""
+    # -- Key in that Secret.
+    key: client-secret
+  # -- Scopes, space separated (`OIDC_SCOPES`). App default `openid email profile`.
+  scopes: ""
+  # -- Claim with the email address (`OIDC_EMAIL_CLAIM`). App default `email`.
+  emailClaim: ""
+  # -- Claim with the display name (`OIDC_NAME_CLAIM`). App default `name`.
+  nameClaim: ""
+  # -- Claim with group or role names (`OIDC_GROUPS_CLAIM`). App default `groups`.
+  groupsClaim: ""
+
+# -- Group that must be in the groups claim (`REQUIRED_GROUP`). Optional when
+# `provision.roleMap` is set.
+requiredGroup: ""
+
+# -- Required. DNS name the gateway's client certificate must carry (`GATEWAY_CERT_NAME`).
+# Use a name that serves no other purpose.
+gatewayCertName: ""
+
+# Hand-made accounts (`ACCOUNTS_FILE`). Required unless `provision.enabled`, where it only
+# lists accounts that are not managed by phantasma. Read once at startup.
+accounts:
+  # -- Email to UniFi username, rendered into a ConfigMap. Pods restart when it changes.
+  map: {}
+  # -- Use this ConfigMap instead of `map`. Restart the Deployment after changing it.
+  existingConfigMap: ""
+  # -- Key in the ConfigMap.
+  key: accounts.json
+
+passwords:
+  # -- Where UniFi passwords come from (`PASSWORD_SOURCE`): `files`, `kubernetes` or `vault`.
+  source: files
+  files:
+    # -- Secret with one key per UniFi username, mounted read-only. Not created by the chart.
+    existingSecret: ""
+    # -- Writable PersistentVolumeClaim instead of a Secret, needed for `files` with provisioning.
+    existingClaim: ""
+  kubernetes:
+    # -- Secret read and written through the API (`PASSWORDS_SECRET`). Not created by the chart.
+    # Keep it out of automated sync after the first apply, it changes at runtime.
+    secretName: phantasma-passwords
+  vault:
+    # -- Vault or OpenBao URL, `https://` only (`VAULT_ADDR`). Trusted through `tls.ca`.
+    addr: ""
+    # -- Kubernetes auth role (`VAULT_ROLE`).
+    role: ""
+    # -- Kubernetes auth mount (`VAULT_AUTH_MOUNT`). App default `kubernetes`.
+    authMount: ""
+    # -- KV v2 mount (`VAULT_KV_MOUNT`). App default `secret`.
+    kvMount: ""
+    # -- Path under the KV mount (`VAULT_PATH_PREFIX`). App default `phantasma`.
+    pathPrefix: ""
+    # -- Audience of the projected service account token Vault checks.
+    audience: vault
+    # -- Lifetime of the projected token.
+    tokenExpirationSeconds: 600
+
+# Automatic accounts (phantasma docs/automatic-accounts.md).
+provision:
+  # -- Create UniFi accounts on first sign-in and remove them when people leave (`PROVISION`).
+  # Needs `passwords.source` `kubernetes` or `vault`, or `files` with `existingClaim`.
+  enabled: false
+  # -- Required with provisioning. Local UniFi Super Admin that manages accounts
+  # (`PROVISIONER_USERNAME`).
+  provisionerUsername: ""
+  # -- Key in the password store for the provisioner (`PROVISIONER_PASSWORD_KEY`). App default
+  # the provisioner username.
+  provisionerPasswordKey: ""
+  # -- UniFi role for members of `requiredGroup` without a role map (`PROVISION_ROLE`). App
+  # default `Network Admin`. It must already exist in UniFi.
+  role: ""
+  # -- Username prefix of managed accounts (`PROVISION_PREFIX`). App default `sso-`.
+  prefix: ""
+  # -- How often departed people are removed (`RECONCILE_INTERVAL`). App default `5m`.
+  reconcileInterval: ""
+  roleMap:
+    # -- Rules mapping groups to UniFi roles and groups (`ROLE_MAP_FILE`), first match wins:
+    # `[{ group: unifi-admins, role: Network Admin, unifiGroups: [Network Team] }]`.
+    rules: []
+    # -- Use this ConfigMap instead of `rules`.
+    existingConfigMap: ""
+    # -- Key in the ConfigMap.
+    key: role-map.json
+  superAdmin:
+    # -- Changes only the UniFi owner may make (`SUPER_ADMIN_MODE`): `owner`, `notify` or
+    # `deny`. App default `owner` with `ownerUsername`, otherwise `deny`.
+    mode: ""
+    # -- UniFi owner account, for `owner` mode (`OWNER_USERNAME`).
+    ownerUsername: ""
+    # -- Key in the password store for the owner (`OWNER_PASSWORD_KEY`).
+    ownerPasswordKey: ""
+    notifyWebhook:
+      # -- Secret holding the webhook URL for `notify` mode (`NOTIFY_WEBHOOK_URL`). Optional.
+      existingSecret: ""
+      # -- Key in that Secret.
+      key: url
+  directory:
+    # -- Where group membership is read for cleanup (`DIRECTORY`): `authentik`, `keycloak`,
+    # `http`, `file` or `none`.
+    type: none
+    # -- Directory base URL, for `authentik`, `keycloak` and `http` (`DIRECTORY_URL`).
+    url: ""
+    # -- Keycloak realm (`DIRECTORY_REALM`).
+    realm: ""
+    # -- Keycloak service-account client ID (`DIRECTORY_CLIENT_ID`).
+    clientId: ""
+    token:
+      # -- Secret with the bearer token, required for `authentik`, optional for `http`
+      # (`DIRECTORY_TOKEN_FILE`).
+      existingSecret: ""
+      # -- Key in that Secret.
+      key: token
+    clientSecret:
+      # -- Secret with the Keycloak client secret (`DIRECTORY_CLIENT_SECRET_FILE`).
+      existingSecret: ""
+      # -- Key in that Secret.
+      key: client-secret
+    file:
+      # -- ConfigMap with the groups JSON, for `file` (`DIRECTORY_FILE`).
+      existingConfigMap: ""
+      # -- Key in the ConfigMap.
+      key: directory.json
+
+# Mutual TLS: phantasma's server certificate and the CA it trusts.
+tls:
+  # -- Secret of type `kubernetes.io/tls` with the server certificate. Required unless
+  # `tls.certificate.enabled`.
+  existingSecret: ""
+  certificate:
+    # -- Create a cert-manager Certificate for the server certificate.
+    enabled: false
+    # -- cert-manager issuer backed by your private CA.
+    issuerRef:
+      kind: ClusterIssuer
+      name: ""
+    # -- DNS names. Defaults to the Service's cluster DNS name.
+    dnsNames: []
+    # -- Certificate lifetime.
+    duration: 720h
+    # -- Renewal time before expiry. phantasma reloads the files, no restart needed.
+    renewBefore: 240h
+  ca:
+    # -- ConfigMap with the CA for gateway client certificates, the provider's and Vault's TLS
+    # (`ROOT_CA_FILE`). Set this or `secret`.
+    configMap: ""
+    # -- Secret with the CA instead of a ConfigMap.
+    secret: ""
+    # -- Key holding the CA certificate.
+    key: ca.crt
+
+# Client certificate the gateway presents to phantasma, as a cert-manager Certificate.
+gatewayClientCertificate:
+  # -- Create the Certificate. Its DNS name is `gatewayCertName`.
+  enabled: false
+  # -- Namespace of the gateway, where the Secret must live. Defaults to the release namespace.
+  namespace: ""
+  # -- Secret name. Defaults to `<fullname>-gateway-client`.
+  secretName: ""
+  # -- Issuer. Defaults to `tls.certificate.issuerRef`.
+  issuerRef: {}
+  # -- Certificate lifetime.
+  duration: 720h
+  # -- Renewal time before expiry.
+  renewBefore: 240h
+
+service:
+  # -- Service type. Keep `ClusterIP`, only the gateway should reach phantasma.
+  type: ClusterIP
+  # -- Service port, named `https`.
+  port: 443
+  # -- Service annotations.
+  annotations: {}
+
+# Gateway API HTTPRoute for `/sso/` on the console hostname.
+httpRoute:
+  # -- Create the HTTPRoute.
+  enabled: false
+  # -- Gateways to attach to: `[{ name: my-gateway, namespace: gateway-system, sectionName: https }]`.
+  parentRefs: []
+  # -- Hostnames. Defaults to the host of `externalUrl`.
+  hostnames: []
+  # -- Also redirect `/login` to `/sso/`.
+  loginRedirect: true
+  # -- HTTPRoute annotations.
+  annotations: {}
+
+# Gateway API BackendTLSPolicy: the gateway verifies phantasma's server certificate.
+backendTLSPolicy:
+  # -- Create the BackendTLSPolicy.
+  enabled: false
+  # -- API version your Gateway API install serves, for example `gateway.networking.k8s.io/v1alpha3`.
+  apiVersion: gateway.networking.k8s.io/v1
+  # -- Hostname to verify. Defaults to the Service's cluster DNS name.
+  hostname: ""
+
+# The forward-auth service that gates the console, for example an identity provider's outpost,
+# oauth2-proxy, Authelia or Pomerium. Used by the sign-in route, the ReferenceGrant and the
+# Envoy Gateway SecurityPolicy below.
+forwardAuth:
+  service:
+    # -- Service name of the forward-auth service.
+    name: ""
+    # -- Its namespace. Defaults to the release namespace.
+    namespace: ""
+    # -- Its port.
+    port: 0
+  signInRoute:
+    # -- Route the service's own sign-in path on the console hostname to it, without a check.
+    enabled: false
+    # -- Path prefix of that sign-in flow, for example `/outpost.goauthentik.io/`.
+    pathPrefix: ""
+  referenceGrant:
+    # -- Create a ReferenceGrant in the service's namespace so routes and policies here may
+    # reference it. The release needs rights to write there.
+    enabled: false
+
+# Envoy Gateway resources. Other gateways are configured outside the chart.
+envoyGateway:
+  securityPolicy:
+    # -- Check every request to the `/sso/` route against `forwardAuth.service` (extAuth).
+    enabled: false
+    # -- Path of the forward-auth check, for example `/outpost.goauthentik.io/auth/envoy`.
+    path: ""
+    # -- Request headers passed to the check.
+    headersToExtAuth: [cookie, x-forwarded-proto]
+    # -- More routes to gate with the same policy, such as the UniFi chart's route:
+    # `[{ group: gateway.networking.k8s.io, kind: HTTPRoute, name: unifi-unifi-os-server }]`.
+    extraTargetRefs: []
+
+networkPolicy:
+  # -- Allow ingress to the TLS port only from `networkPolicy.from`.
+  enabled: false
+  # -- Peers allowed to connect, normally the gateway's pods:
+  # `[{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: envoy-gateway-system } } }]`.
+  from: []
+
+serviceAccount:
+  # -- Create a ServiceAccount.
+  create: true
+  # -- Name. Defaults to the full name, or `default` when not created.
+  name: ""
+  # -- ServiceAccount annotations.
+  annotations: {}
+
+rbac:
+  # -- With `passwords.source: kubernetes`, create a Role allowing `get` and `patch` on that
+  # one Secret and nothing else.
+  create: true
+
+# -- Pod annotations.
+podAnnotations: {}
+# -- Extra pod labels.
+podLabels: {}
+
+# -- Pod security context. The distroless image runs as user 65532.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+# -- Container security context.
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+# -- Resources.
+resources:
+  requests:
+    cpu: 10m
+    memory: 16Mi
+  limits:
+    memory: 64Mi
+
+# -- Extra environment variables for settings the chart does not cover.
+extraEnv: []
+# -- Extra volumes.
+extraVolumes: []
+# -- Extra volume mounts.
+extraVolumeMounts: []
+
+# -- Priority class name.
+priorityClassName: ""
+# -- Node selector.
+nodeSelector: {}
+# -- Tolerations.
+tolerations: []
+# -- Affinity.
+affinity: {}

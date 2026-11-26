@@ -1,0 +1,37 @@
+{{- $c := .Values.tls.certificate }}
+{{- if $c.enabled }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ include "phantasma.fullname" . }}-tls
+  labels:
+    {{- include "phantasma.labels" . | nindent 4 }}
+spec:
+  secretName: {{ include "phantasma.tlsSecretName" . }}
+  dnsNames:
+    {{- toYaml (default (list (include "phantasma.serviceDNS" .)) $c.dnsNames) | nindent 4 }}
+  usages: [server auth]
+  duration: {{ $c.duration }}
+  renewBefore: {{ $c.renewBefore }}
+  issuerRef:
+    {{- toYaml $c.issuerRef | nindent 4 }}
+{{- end }}
+{{- $g := .Values.gatewayClientCertificate }}
+{{- if $g.enabled }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ include "phantasma.fullname" . }}-gateway-client
+  namespace: {{ default .Release.Namespace $g.namespace }}
+  labels:
+    {{- include "phantasma.labels" . | nindent 4 }}
+spec:
+  secretName: {{ include "phantasma.gatewayClientSecretName" . }}
+  dnsNames: [{{ .Values.gatewayCertName | quote }}]
+  usages: [client auth]
+  duration: {{ $g.duration }}
+  renewBefore: {{ $g.renewBefore }}
+  issuerRef:
+    {{- toYaml (default $c.issuerRef $g.issuerRef) | nindent 4 }}
+{{- end }}

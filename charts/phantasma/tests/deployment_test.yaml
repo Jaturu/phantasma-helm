@@ -1,0 +1,330 @@
+suite: deployment
+templates:
+  - deployment.yaml
+  - configmap.yaml
+release:
+  name: sso
+  namespace: unifi
+set:
+  externalUrl: https://unifi.example.com
+  unifi.url: https://unifi-webui.unifi.svc
+  oidc.issuer: https://idp.example.com/o/phantasma/
+  oidc.clientId: phantasma
+  oidc.clientSecret.existingSecret: phantasma-oidc
+  requiredGroup: unifi-admins
+  gatewayCertName: gateway.example.com
+  accounts.existingConfigMap: accounts
+  passwords.files.existingSecret: passwords
+  tls.existingSecret: phantasma-tls
+  tls.ca.configMap: private-root-ca
+tests:
+  - it: pins the image to appVersion, or a digest when set
+    template: deployment.yaml
+    asserts:
+      - equal: { path: 'spec.template.spec.containers[0].image', value: ghcr.io/jaturu/phantasma:0.1.0 }
+
+  - it: prefers a digest over the tag
+    template: deployment.yaml
+    set:
+      image.tag: "0.2.0"
+      image.digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    asserts:
+      - equal:
+          path: 'spec.template.spec.containers[0].image'
+          value: ghcr.io/jaturu/phantasma@sha256:0000000000000000000000000000000000000000000000000000000000000000
+
+  - it: sets the required settings and derives UNIFI_HOST from externalUrl
+    template: deployment.yaml
+    asserts:
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: EXTERNAL_URL, value: https://unifi.example.com } }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: UNIFI_HOST, value: unifi.example.com } }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: REQUIRED_GROUP, value: unifi-admins } }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: GATEWAY_CERT_NAME, value: gateway.example.com } }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: OIDC_CLIENT_SECRET_FILE, value: /etc/phantasma/oidc/client-secret } }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: ACCOUNTS_FILE, value: /etc/phantasma/accounts/accounts.json } }
+
+  - it: leaves optional settings to the app's defaults
+    template: deployment.yaml
+    asserts:
+      - notContains: { path: 'spec.template.spec.containers[0].env', content: { name: OIDC_SCOPES }, any: true }
+      - notContains: { path: 'spec.template.spec.containers[0].env', content: { name: PROVISION }, any: true }
+      - notContains: { path: 'spec.template.spec.containers[0].env', content: { name: OIDC_GROUPS_CLAIM }, any: true }
+
+  - it: passes the optional OIDC settings when set
+    template: deployment.yaml
+    set:
+      unifi.host: console.example.com
+      oidc.scopes: openid email groups
+      oidc.groupsClaim: roles
+      oidc.emailClaim: upn
+      oidc.nameClaim: preferred_username
+    asserts:
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: UNIFI_HOST, value: console.example.com } }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: OIDC_SCOPES, value: openid email groups } }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: OIDC_GROUPS_CLAIM, value: roles } }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: OIDC_EMAIL_CLAIM, value: upn } }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: OIDC_NAME_CLAIM, value: preferred_username } }
+
+  - it: runs under the restricted security profile
+    template: deployment.yaml
+    asserts:
+      - equal: { path: spec.template.spec.securityContext.runAsUser, value: 65532 }
+      - equal: { path: spec.template.spec.securityContext.fsGroup, value: 65532 }
+      - equal: { path: spec.template.spec.securityContext.seccompProfile.type, value: RuntimeDefault }
+      - equal: { path: 'spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem', value: true }
+      - equal: { path: 'spec.template.spec.containers[0].securityContext.capabilities.drop', value: [ALL] }
+
+  - it: probes the plain health port and exposes the TLS port
+    template: deployment.yaml
+    asserts:
+      - equal: { path: 'spec.template.spec.containers[0].readinessProbe.httpGet', value: { path: /, port: health } }
+      - equal: { path: 'spec.template.spec.containers[0].livenessProbe.httpGet', value: { path: /, port: health } }
+      - contains: { path: 'spec.template.spec.containers[0].ports', content: { name: https, containerPort: 8443, protocol: TCP } }
+      - contains: { path: 'spec.template.spec.containers[0].ports', content: { name: health, containerPort: 8081, protocol: TCP } }
+
+  - it: mounts each secret as a file with mode 0440
+    template: deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: oidc
+            secret: { secretName: phantasma-oidc, defaultMode: 288, items: [{ key: client-secret, path: client-secret }] }
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: tls
+            secret:
+              secretName: phantasma-tls
+              defaultMode: 288
+              items: [{ key: tls.crt, path: tls.crt }, { key: tls.key, path: tls.key }]
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: ca
+            configMap: { name: private-root-ca, items: [{ key: ca.crt, path: ca.crt }] }
+
+  - it: reads the CA from a Secret when asked
+    template: deployment.yaml
+    set:
+      tls.ca.configMap: ""
+      tls.ca.secret: root-ca
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: ca
+            secret: { secretName: root-ca, defaultMode: 288, items: [{ key: ca.crt, path: ca.crt }] }
+
+  # ---------------------------------------------------- password sources
+  - it: files mounts the passwords Secret read-only, without an API token
+    template: deployment.yaml
+    asserts:
+      - equal: { path: spec.template.spec.automountServiceAccountToken, value: false }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: PASSWORD_SOURCE, value: files } }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: PASSWORDS_DIR, value: /etc/phantasma/passwords } }
+      - contains:
+          path: spec.template.spec.volumes
+          content: { name: passwords, secret: { secretName: passwords, defaultMode: 288 } }
+      - contains:
+          path: 'spec.template.spec.containers[0].volumeMounts'
+          content: { name: passwords, mountPath: /etc/phantasma/passwords, readOnly: true }
+      - isNull: { path: spec.strategy }
+
+  - it: files on a claim mounts it writable and recreates the pod on rollout
+    template: deployment.yaml
+    set:
+      passwords.files.existingSecret: ""
+      passwords.files.existingClaim: sso-passwords
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content: { name: passwords, persistentVolumeClaim: { claimName: sso-passwords } }
+      - contains:
+          path: 'spec.template.spec.containers[0].volumeMounts'
+          content: { name: passwords, mountPath: /etc/phantasma/passwords, readOnly: false }
+      - equal: { path: spec.strategy.type, value: Recreate }
+
+  - it: kubernetes mounts the API token and names the Secret
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      passwords.kubernetes.secretName: sso-store
+    asserts:
+      - equal: { path: spec.template.spec.automountServiceAccountToken, value: true }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: PASSWORDS_SECRET, value: sso-store } }
+      - notContains: { path: 'spec.template.spec.containers[0].env', content: { name: PASSWORDS_DIR }, any: true }
+      - notContains: { path: spec.template.spec.volumes, content: { name: passwords }, any: true }
+
+  - it: vault uses a projected token with the vault audience
+    template: deployment.yaml
+    set:
+      passwords.source: vault
+      passwords.vault.addr: https://vault.vault.svc:8200
+      passwords.vault.role: phantasma
+      passwords.vault.kvMount: kv
+      passwords.vault.pathPrefix: sso
+      passwords.vault.authMount: k8s
+    asserts:
+      - equal: { path: spec.template.spec.automountServiceAccountToken, value: false }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: VAULT_ADDR, value: https://vault.vault.svc:8200 } }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: VAULT_ROLE, value: phantasma } }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: VAULT_KV_MOUNT, value: kv } }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: VAULT_PATH_PREFIX, value: sso } }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: VAULT_AUTH_MOUNT, value: k8s } }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: VAULT_JWT_FILE, value: /var/run/secrets/vault/token } }
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: vault-token
+            projected:
+              sources:
+                - serviceAccountToken: { path: token, audience: vault, expirationSeconds: 600 }
+      - contains:
+          path: 'spec.template.spec.containers[0].volumeMounts'
+          content: { name: vault-token, mountPath: /var/run/secrets/vault, readOnly: true }
+
+  # --------------------------------------------------------- provisioning
+  - it: provisioning passes its settings and directory credentials
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      accounts.existingConfigMap: ""
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+      provision.role: Network Viewer
+      provision.reconcileInterval: 10m
+      provision.superAdmin.ownerUsername: owner
+      provision.directory.type: authentik
+      provision.directory.url: https://idp.example.com
+      provision.directory.token.existingSecret: sso-directory
+    asserts:
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: PROVISION, value: "true" } }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: PROVISIONER_USERNAME, value: provisioner } }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: PROVISION_ROLE, value: Network Viewer } }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: RECONCILE_INTERVAL, value: 10m } }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: OWNER_USERNAME, value: owner } }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: DIRECTORY, value: authentik } }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: DIRECTORY_URL, value: https://idp.example.com } }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: DIRECTORY_TOKEN_FILE, value: /etc/phantasma/directory/token } }
+      - notContains: { path: 'spec.template.spec.containers[0].env', content: { name: ACCOUNTS_FILE }, any: true }
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: directory
+            secret: { secretName: sso-directory, defaultMode: 288, items: [{ key: token, path: token }] }
+      - equal: { path: spec.strategy.type, value: Recreate }
+
+  - it: keycloak mounts the client secret
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+      provision.directory.type: keycloak
+      provision.directory.url: https://kc.example.com
+      provision.directory.realm: main
+      provision.directory.clientId: sso-dir
+      provision.directory.clientSecret.existingSecret: sso-kc
+    asserts:
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: DIRECTORY_REALM, value: main } }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: DIRECTORY_CLIENT_ID, value: sso-dir } }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: DIRECTORY_CLIENT_SECRET_FILE, value: /etc/phantasma/directory/client-secret } }
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: directory
+            secret: { secretName: sso-kc, defaultMode: 288, items: [{ key: client-secret, path: client-secret }] }
+
+  - it: the http directory works without a token
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+      provision.directory.type: http
+      provision.directory.url: https://dir.example.com/members
+    asserts:
+      - notContains: { path: 'spec.template.spec.containers[0].env', content: { name: DIRECTORY_TOKEN_FILE }, any: true }
+      - notContains: { path: spec.template.spec.volumes, content: { name: directory }, any: true }
+
+  - it: the file directory mounts its ConfigMap
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+      provision.directory.type: file
+      provision.directory.file.existingConfigMap: groups
+    asserts:
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: DIRECTORY_FILE, value: /etc/phantasma/directory-file/directory.json } }
+      - contains:
+          path: spec.template.spec.volumes
+          content: { name: directory-file, configMap: { name: groups, items: [{ key: directory.json, path: directory.json }] } }
+
+  - it: notify mode reads the webhook URL from a Secret
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+      provision.superAdmin.mode: notify
+      provision.superAdmin.notifyWebhook.existingSecret: hook
+    asserts:
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: SUPER_ADMIN_MODE, value: notify } }
+      - contains:
+          path: 'spec.template.spec.containers[0].env'
+          content: { name: NOTIFY_WEBHOOK_URL, valueFrom: { secretKeyRef: { name: hook, key: url } } }
+
+  - it: an inline role map is mounted and restarts pods when it changes
+    template: deployment.yaml
+    set:
+      requiredGroup: ""
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+      provision.roleMap.rules: [{ group: unifi-admins, role: Network Admin }]
+    asserts:
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: ROLE_MAP_FILE, value: /etc/phantasma/role-map/role-map.json } }
+      - contains:
+          path: spec.template.spec.volumes
+          content: { name: role-map, configMap: { name: sso-phantasma-role-map, items: [{ key: role-map.json, path: role-map.json }] } }
+      - exists: { path: 'spec.template.metadata.annotations["checksum/config"]' }
+      - notContains: { path: 'spec.template.spec.containers[0].env', content: { name: REQUIRED_GROUP }, any: true }
+
+  - it: an inline account map is mounted from the chart's ConfigMap with a checksum
+    template: deployment.yaml
+    set:
+      accounts.existingConfigMap: ""
+      accounts.map: { alice@example.com: alice }
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content: { name: accounts, configMap: { name: sso-phantasma-accounts, items: [{ key: accounts.json, path: accounts.json }] } }
+      - exists: { path: 'spec.template.metadata.annotations["checksum/config"]' }
+
+  - it: an existing account ConfigMap gets no checksum
+    template: deployment.yaml
+    asserts:
+      - notExists: { path: spec.template.metadata.annotations }
+
+  # ----------------------------------------------------------------- extras
+  - it: passes pull secrets, extra env, volumes and scheduling
+    template: deployment.yaml
+    set:
+      imagePullSecrets: [{ name: ghcr }]
+      extraEnv: [{ name: FOO, value: bar }]
+      extraVolumes: [{ name: extra, emptyDir: {} }]
+      extraVolumeMounts: [{ name: extra, mountPath: /extra }]
+      nodeSelector: { kubernetes.io/os: linux }
+      tolerations: [{ key: dedicated, operator: Exists }]
+      priorityClassName: high
+      podAnnotations: { example.com/a: b }
+    asserts:
+      - equal: { path: spec.template.spec.imagePullSecrets, value: [{ name: ghcr }] }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: FOO, value: bar } }
+      - contains: { path: spec.template.spec.volumes, content: { name: extra, emptyDir: {} } }
+      - contains: { path: 'spec.template.spec.containers[0].volumeMounts', content: { name: extra, mountPath: /extra } }
+      - equal: { path: spec.template.spec.nodeSelector, value: { kubernetes.io/os: linux } }
+      - equal: { path: spec.template.spec.priorityClassName, value: high }
+      - equal: { path: 'spec.template.metadata.annotations["example.com/a"]', value: b }

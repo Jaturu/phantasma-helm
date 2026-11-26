@@ -1,0 +1,21 @@
+# Minimal install: hand-made accounts, passwords from a Secret, no gateway objects.
+externalUrl: https://unifi.example.com
+unifi:
+  url: https://unifi-unifi-os-server-webui.unifi.svc.cluster.local
+oidc:
+  issuer: https://idp.example.com/application/o/phantasma/
+  clientId: phantasma
+  clientSecret:
+    existingSecret: phantasma-oidc
+requiredGroup: unifi-admins
+gatewayCertName: gateway.example.com
+accounts:
+  map:
+    alice@example.com: alice
+passwords:
+  files:
+    existingSecret: phantasma-passwords
+tls:
+  existingSecret: phantasma-tls
+  ca:
+    configMap: private-root-ca

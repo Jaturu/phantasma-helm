@@ -1,0 +1,524 @@
+suite: render-time validation
+templates:
+  - deployment.yaml
+  - configmap.yaml
+set:
+  externalUrl: https://unifi.example.com
+  unifi.url: https://unifi-webui.unifi.svc
+  oidc.issuer: https://idp.example.com/o/phantasma/
+  oidc.clientId: phantasma
+  oidc.clientSecret.existingSecret: phantasma-oidc
+  requiredGroup: unifi-admins
+  gatewayCertName: gateway.example.com
+  accounts.existingConfigMap: accounts
+  passwords.files.existingSecret: passwords
+  tls.existingSecret: phantasma-tls
+  tls.ca.configMap: private-root-ca
+tests:
+  - it: renders with the minimal settings
+    template: deployment.yaml
+    asserts:
+      - isKind: { of: Deployment }
+
+  # ------------------------------------------------------------- required
+  - it: requires externalUrl
+    template: deployment.yaml
+    set: { externalUrl: "" }
+    asserts:
+      - failedTemplate: { errorPattern: "externalUrl is required" }
+
+  - it: rejects a plain http externalUrl
+    template: deployment.yaml
+    set: { externalUrl: http://unifi.example.com }
+    asserts:
+      - failedTemplate: { errorPattern: "externalUrl must start with https://" }
+
+  - it: requires gatewayCertName
+    template: deployment.yaml
+    set: { gatewayCertName: "" }
+    asserts:
+      - failedTemplate: { errorPattern: "gatewayCertName is required" }
+
+  - it: requires unifi.url
+    template: deployment.yaml
+    set: { unifi.url: "" }
+    asserts:
+      - failedTemplate: { errorPattern: "unifi.url is required" }
+
+  - it: requires oidc.issuer
+    template: deployment.yaml
+    set: { oidc.issuer: "" }
+    asserts:
+      - failedTemplate: { errorPattern: "oidc.issuer is required" }
+
+  - it: requires oidc.clientId
+    template: deployment.yaml
+    set: { oidc.clientId: "" }
+    asserts:
+      - failedTemplate: { errorPattern: "oidc.clientId is required" }
+
+  - it: requires the OIDC client secret
+    template: deployment.yaml
+    set: { oidc.clientSecret.existingSecret: "" }
+    asserts:
+      - failedTemplate: { errorPattern: "oidc.clientSecret.existingSecret is required" }
+
+  - it: requires requiredGroup without a role map
+    template: deployment.yaml
+    set: { requiredGroup: "" }
+    asserts:
+      - failedTemplate: { errorPattern: "requiredGroup is required unless provision.roleMap is set" }
+
+  - it: requires accounts without provisioning
+    template: deployment.yaml
+    set: { accounts.existingConfigMap: "" }
+    asserts:
+      - failedTemplate: { errorPattern: "accounts.map or accounts.existingConfigMap is required" }
+
+  - it: rejects both accounts sources
+    template: deployment.yaml
+    set:
+      accounts.map: { alice@example.com: alice }
+    asserts:
+      - failedTemplate: { errorPattern: "set accounts.map or accounts.existingConfigMap, not both" }
+
+  - it: rejects an account username outside the allowed characters
+    template: deployment.yaml
+    set:
+      accounts.existingConfigMap: ""
+      accounts.map: { alice@example.com: "../alice" }
+    asserts:
+      - failedTemplate: { errorPattern: "may only contain letters, digits" }
+
+  # ------------------------------------------------------------------ TLS
+  - it: requires a server certificate
+    template: deployment.yaml
+    set: { tls.existingSecret: "" }
+    asserts:
+      - failedTemplate: { errorPattern: "tls.existingSecret is required unless tls.certificate.enabled" }
+
+  - it: rejects both server certificate sources
+    template: deployment.yaml
+    set:
+      tls.certificate.enabled: true
+      tls.certificate.issuerRef.name: ca
+    asserts:
+      - failedTemplate: { errorPattern: "set tls.existingSecret or tls.certificate.enabled, not both" }
+
+  - it: requires an issuer for the server Certificate
+    template: deployment.yaml
+    set:
+      tls.existingSecret: ""
+      tls.certificate.enabled: true
+    asserts:
+      - failedTemplate: { errorPattern: "tls.certificate.issuerRef.name is required" }
+
+  - it: requires a CA
+    template: deployment.yaml
+    set: { tls.ca.configMap: "" }
+    asserts:
+      - failedTemplate: { errorPattern: "tls.ca.configMap or tls.ca.secret is required" }
+
+  - it: rejects both CA sources
+    template: deployment.yaml
+    set: { tls.ca.secret: ca }
+    asserts:
+      - failedTemplate: { errorPattern: "set tls.ca.configMap or tls.ca.secret, not both" }
+
+  - it: requires an issuer for the gateway client Certificate
+    template: deployment.yaml
+    set: { gatewayClientCertificate.enabled: true }
+    asserts:
+      - failedTemplate: { errorPattern: "gatewayClientCertificate.issuerRef.name or tls.certificate.issuerRef.name is required" }
+
+  # ------------------------------------------------------- password store
+  - it: rejects an unknown password source
+    template: deployment.yaml
+    set: { passwords.source: database }
+    asserts:
+      - failedTemplate: { errorPattern: "passwords.source must be files, kubernetes or vault" }
+
+  - it: requires a Secret or claim for files
+    template: deployment.yaml
+    set: { passwords.files.existingSecret: "" }
+    asserts:
+      - failedTemplate: { errorPattern: "passwords.files.existingSecret or passwords.files.existingClaim is required" }
+
+  - it: rejects both file sources
+    template: deployment.yaml
+    set: { passwords.files.existingClaim: claim }
+    asserts:
+      - failedTemplate: { errorPattern: "set passwords.files.existingSecret or passwords.files.existingClaim, not both" }
+
+  - it: rejects provisioning with passwords from a read-only Secret
+    template: deployment.yaml
+    set:
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+    asserts:
+      - failedTemplate: { errorPattern: "provision.enabled needs a writable password store" }
+
+  - it: allows provisioning with files on a writable claim
+    template: deployment.yaml
+    set:
+      passwords.files.existingSecret: ""
+      passwords.files.existingClaim: passwords
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+    asserts:
+      - isKind: { of: Deployment }
+
+  - it: requires a Secret name for the kubernetes source
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      passwords.kubernetes.secretName: ""
+    asserts:
+      - failedTemplate: { errorPattern: "passwords.kubernetes.secretName is required" }
+
+  - it: requires vault.addr
+    template: deployment.yaml
+    set:
+      passwords.source: vault
+      passwords.vault.role: phantasma
+    asserts:
+      - failedTemplate: { errorPattern: "passwords.vault.addr is required" }
+
+  - it: rejects a plain http Vault address
+    template: deployment.yaml
+    set:
+      passwords.source: vault
+      passwords.vault.addr: http://vault:8200
+      passwords.vault.role: phantasma
+    asserts:
+      - failedTemplate: { errorPattern: "passwords.vault.addr must start with https://" }
+
+  - it: requires vault.role
+    template: deployment.yaml
+    set:
+      passwords.source: vault
+      passwords.vault.addr: https://vault:8200
+    asserts:
+      - failedTemplate: { errorPattern: "passwords.vault.role is required" }
+
+  # ------------------------------------------------------------- replicas
+  - it: allows several replicas without provisioning
+    template: deployment.yaml
+    set: { replicaCount: 2 }
+    asserts:
+      - equal: { path: spec.replicas, value: 2 }
+
+  - it: rejects zero replicas
+    template: deployment.yaml
+    set: { replicaCount: 0 }
+    asserts:
+      - failedTemplate: { errorPattern: "replicaCount must be at least 1" }
+
+  - it: rejects several replicas with provisioning
+    template: deployment.yaml
+    set:
+      replicaCount: 2
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+    asserts:
+      - failedTemplate: { errorPattern: "replicaCount must be 1 with provision.enabled" }
+
+  - it: rejects several replicas on a writable password volume
+    template: deployment.yaml
+    set:
+      replicaCount: 2
+      passwords.files.existingSecret: ""
+      passwords.files.existingClaim: passwords
+    asserts:
+      - failedTemplate: { errorPattern: "replicaCount must be 1 with provision.enabled or passwords.files.existingClaim" }
+
+  # --------------------------------------------------------- provisioning
+  - it: requires the provisioner
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      provision.enabled: true
+    asserts:
+      - failedTemplate: { errorPattern: "provision.provisionerUsername is required" }
+
+  - it: rejects a role map without provisioning
+    template: deployment.yaml
+    set:
+      provision.roleMap.existingConfigMap: roles
+    asserts:
+      - failedTemplate: { errorPattern: "provision.roleMap needs provision.enabled" }
+
+  - it: rejects both role map sources
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+      provision.roleMap.existingConfigMap: roles
+      provision.roleMap.rules: [{ group: a, role: Network Admin }]
+    asserts:
+      - failedTemplate: { errorPattern: "set provision.roleMap.rules or provision.roleMap.existingConfigMap, not both" }
+
+  - it: allows a role map without requiredGroup
+    template: deployment.yaml
+    set:
+      requiredGroup: ""
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+      provision.roleMap.rules: [{ group: a, role: Network Admin }]
+    asserts:
+      - isKind: { of: Deployment }
+
+  - it: requires group and role on each rule
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+      provision.roleMap.rules: [{ group: a }]
+    asserts:
+      - failedTemplate: { errorPattern: "provision.roleMap.rules\\[0\\] needs group and role" }
+
+  - it: rejects a prefix outside the allowed characters
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+      provision.prefix: "sso/"
+    asserts:
+      - failedTemplate: { errorPattern: "provision.prefix may only contain letters" }
+
+  - it: rejects a provisioner with the managed-account prefix
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: sso-provisioner
+    asserts:
+      - failedTemplate: { errorPattern: "provision.provisionerUsername must not start with the managed-account prefix" }
+
+  - it: rejects an owner with the managed-account prefix
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+      provision.prefix: managed-
+      provision.superAdmin.ownerUsername: managed-owner
+    asserts:
+      - failedTemplate: { errorPattern: "provision.superAdmin.ownerUsername must not start with the managed-account prefix \"managed-\"" }
+
+  - it: rejects an unknown Super Admin mode
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+      provision.superAdmin.mode: ask
+    asserts:
+      - failedTemplate: { errorPattern: "provision.superAdmin.mode must be owner, notify or deny" }
+
+  - it: requires the owner in owner mode
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+      provision.superAdmin.mode: owner
+    asserts:
+      - failedTemplate: { errorPattern: "mode=owner needs provision.superAdmin.ownerUsername" }
+
+  - it: rejects an owner in notify mode
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+      provision.superAdmin.mode: notify
+      provision.superAdmin.ownerUsername: owner
+    asserts:
+      - failedTemplate: { errorPattern: "ownerUsername must be empty with provision.superAdmin.mode=notify" }
+
+  - it: rejects an owner in deny mode
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+      provision.superAdmin.mode: deny
+      provision.superAdmin.ownerUsername: owner
+    asserts:
+      - failedTemplate: { errorPattern: "ownerUsername must be empty with provision.superAdmin.mode=deny" }
+
+  - it: requires fallbackRole on a Super Admin rule in notify mode
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+      provision.superAdmin.mode: notify
+      provision.roleMap.rules: [{ group: bosses, role: super admin }]
+    asserts:
+      - failedTemplate: { errorPattern: "\\(bosses\\) is a Super Admin rule and needs fallbackRole" }
+
+  - it: allows a Super Admin rule with fallbackRole in notify mode
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+      provision.superAdmin.mode: notify
+      provision.roleMap.rules: [{ group: bosses, role: Super Admin, fallbackRole: Network Admin }]
+    asserts:
+      - isKind: { of: Deployment }
+
+  # ------------------------------------------------------------ directory
+  - it: rejects an unknown directory type
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+      provision.directory.type: ldap
+    asserts:
+      - failedTemplate: { errorPattern: "provision.directory.type must be authentik, keycloak, http, file or none" }
+
+  - it: requires a URL for an http directory
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+      provision.directory.type: http
+    asserts:
+      - failedTemplate: { errorPattern: "provision.directory.url is required with provision.directory.type=http" }
+
+  - it: rejects a directory URL that is not http or https
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+      provision.directory.type: http
+      provision.directory.url: ftp://directory
+    asserts:
+      - failedTemplate: { errorPattern: "provision.directory.url must be an http or https URL" }
+
+  - it: requires a token for authentik
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+      provision.directory.type: authentik
+      provision.directory.url: https://idp.example.com
+    asserts:
+      - failedTemplate: { errorPattern: "provision.directory.token.existingSecret is required with provision.directory.type=authentik" }
+
+  - it: requires the realm for keycloak
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+      provision.directory.type: keycloak
+      provision.directory.url: https://kc.example.com
+      provision.directory.clientId: dir
+      provision.directory.clientSecret.existingSecret: dir
+    asserts:
+      - failedTemplate: { errorPattern: "provision.directory.realm is required" }
+
+  - it: requires the client ID for keycloak
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+      provision.directory.type: keycloak
+      provision.directory.url: https://kc.example.com
+      provision.directory.realm: main
+      provision.directory.clientSecret.existingSecret: dir
+    asserts:
+      - failedTemplate: { errorPattern: "provision.directory.clientId is required" }
+
+  - it: requires the client secret for keycloak
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+      provision.directory.type: keycloak
+      provision.directory.url: https://kc.example.com
+      provision.directory.realm: main
+      provision.directory.clientId: dir
+    asserts:
+      - failedTemplate: { errorPattern: "provision.directory.clientSecret.existingSecret is required" }
+
+  - it: requires the ConfigMap for a file directory
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+      provision.directory.type: file
+    asserts:
+      - failedTemplate: { errorPattern: "provision.directory.file.existingConfigMap is required" }
+
+  # ------------------------------------------------------ gateway objects
+  - it: requires parentRefs for the HTTPRoute
+    template: deployment.yaml
+    set: { httpRoute.enabled: true }
+    asserts:
+      - failedTemplate: { errorPattern: "httpRoute.parentRefs must list at least one Gateway" }
+
+  - it: requires parentRefs for the sign-in route
+    template: deployment.yaml
+    set:
+      forwardAuth.signInRoute.enabled: true
+      forwardAuth.signInRoute.pathPrefix: /auth/
+      forwardAuth.service: { name: auth, port: 9000 }
+    asserts:
+      - failedTemplate: { errorPattern: "forwardAuth.signInRoute uses httpRoute.parentRefs" }
+
+  - it: requires the forward-auth service for the ReferenceGrant
+    template: deployment.yaml
+    set: { forwardAuth.referenceGrant.enabled: true }
+    asserts:
+      - failedTemplate: { errorPattern: "forwardAuth.service.name and forwardAuth.service.port are required" }
+
+  - it: requires the sign-in path prefix
+    template: deployment.yaml
+    set:
+      httpRoute.parentRefs: [{ name: gw }]
+      forwardAuth.signInRoute.enabled: true
+      forwardAuth.service: { name: auth, port: 9000 }
+    asserts:
+      - failedTemplate: { errorPattern: "forwardAuth.signInRoute.pathPrefix is required" }
+
+  - it: requires the check path for the SecurityPolicy
+    template: deployment.yaml
+    set:
+      httpRoute.enabled: true
+      httpRoute.parentRefs: [{ name: gw }]
+      envoyGateway.securityPolicy.enabled: true
+      forwardAuth.service: { name: auth, port: 9000 }
+    asserts:
+      - failedTemplate: { errorPattern: "envoyGateway.securityPolicy.path is required" }
+
+  - it: requires the HTTPRoute for the SecurityPolicy
+    template: deployment.yaml
+    set:
+      envoyGateway.securityPolicy.enabled: true
+      envoyGateway.securityPolicy.path: /auth/envoy
+      forwardAuth.service: { name: auth, port: 9000 }
+    asserts:
+      - failedTemplate: { errorPattern: "envoyGateway.securityPolicy.enabled gates the /sso/ route and needs httpRoute.enabled" }
+
+  - it: requires peers for the NetworkPolicy
+    template: deployment.yaml
+    set: { networkPolicy.enabled: true }
+    asserts:
+      - failedTemplate: { errorPattern: "networkPolicy.from must list the gateway's pods" }

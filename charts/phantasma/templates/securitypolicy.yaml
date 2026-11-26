@@ -1,0 +1,28 @@
+{{- $sp := .Values.envoyGateway.securityPolicy }}
+{{- if $sp.enabled }}
+{{- $fa := .Values.forwardAuth }}
+# Checks every request to the gated routes against the forward-auth service.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: {{ include "phantasma.fullname" . }}-gate
+  labels:
+    {{- include "phantasma.labels" . | nindent 4 }}
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: {{ include "phantasma.fullname" . }}
+    {{- with $sp.extraTargetRefs }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  extAuth:
+    headersToExtAuth:
+      {{- toYaml $sp.headersToExtAuth | nindent 6 }}
+    http:
+      backendRefs:
+        - name: {{ $fa.service.name }}
+          namespace: {{ include "phantasma.forwardAuthNamespace" . }}
+          port: {{ $fa.service.port }}
+      path: {{ $sp.path | quote }}
+{{- end }}

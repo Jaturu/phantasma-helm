@@ -1,0 +1,6 @@
+# Trivy settings, read by every trivy command run from the repository root.
+misconfiguration:
+  helm:
+    # The chart needs its required values to render. Scan every optional object.
+    values:
+      - tests/values/full.yaml

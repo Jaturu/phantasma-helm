@@ -1,0 +1,70 @@
+# Every optional object: certificates, Envoy Gateway resources, NetworkPolicy, inline role map,
+# notify mode with a webhook, file directory.
+externalUrl: https://unifi.example.com
+unifi:
+  url: https://unifi-unifi-os-server-webui.unifi.svc.cluster.local
+oidc:
+  issuer: https://idp.example.com/application/o/phantasma/
+  clientId: phantasma
+  clientSecret:
+    existingSecret: phantasma-oidc
+  scopes: openid email profile groups
+gatewayCertName: gateway.example.com
+accounts:
+  map:
+    alice@example.com: alice
+passwords:
+  source: kubernetes
+provision:
+  enabled: true
+  provisionerUsername: provisioner
+  roleMap:
+    rules:
+      - { group: unifi-superadmins, role: Super Admin, fallbackRole: Network Admin }
+      - { group: unifi-admins, role: Network Admin, unifiGroups: [Network Team] }
+  superAdmin:
+    mode: notify
+    notifyWebhook:
+      existingSecret: phantasma-webhook
+  directory:
+    type: file
+    file:
+      existingConfigMap: phantasma-directory
+tls:
+  certificate:
+    enabled: true
+    issuerRef:
+      name: my-ca-issuer
+  ca:
+    configMap: private-root-ca
+gatewayClientCertificate:
+  enabled: true
+  namespace: envoy-gateway-system
+httpRoute:
+  enabled: true
+  parentRefs: [{ name: my-gateway, namespace: envoy-gateway-system, sectionName: https }]
+backendTLSPolicy:
+  enabled: true
+forwardAuth:
+  service:
+    name: ak-outpost-unifi-proxy
+    namespace: authentik
+    port: 9000
+  signInRoute:
+    enabled: true
+    pathPrefix: /outpost.goauthentik.io/
+  referenceGrant:
+    enabled: true
+envoyGateway:
+  securityPolicy:
+    enabled: true
+    path: /outpost.goauthentik.io/auth/envoy
+    extraTargetRefs:
+      - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: unifi-unifi-os-server }
+networkPolicy:
+  enabled: true
+  from:
+    - namespaceSelector:
+        matchLabels: { kubernetes.io/metadata.name: envoy-gateway-system }
+imagePullSecrets: [{ name: ghcr }]
+nodeSelector: { kubernetes.io/os: linux }

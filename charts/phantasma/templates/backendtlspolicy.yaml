@@ -1,0 +1,21 @@
+{{- if .Values.backendTLSPolicy.enabled }}
+apiVersion: {{ .Values.backendTLSPolicy.apiVersion }}
+kind: BackendTLSPolicy
+metadata:
+  name: {{ include "phantasma.fullname" . }}
+  labels:
+    {{- include "phantasma.labels" . | nindent 4 }}
+spec:
+  targetRefs:
+    - group: ""
+      kind: Service
+      name: {{ include "phantasma.fullname" . }}
+  validation:
+    caCertificateRefs:
+      {{- if .Values.tls.ca.configMap }}
+      - { group: "", kind: ConfigMap, name: {{ .Values.tls.ca.configMap }} }
+      {{- else }}
+      - { group: "", kind: Secret, name: {{ .Values.tls.ca.secret }} }
+      {{- end }}
+    hostname: {{ default (include "phantasma.serviceDNS" .) .Values.backendTLSPolicy.hostname }}
+{{- end }}

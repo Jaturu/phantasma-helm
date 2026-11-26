@@ -1,0 +1,10 @@
+phantasma {{ .Chart.AppVersion }} is deployed as {{ include "phantasma.fullname" . }} in {{ .Release.Namespace }}.
+
+Sign in at {{ .Values.externalUrl }}/sso/ once the gateway routes /sso/ to
+{{ include "phantasma.serviceDNS" . }}:{{ .Values.service.port }} over mutual TLS.
+{{- if not .Values.httpRoute.enabled }}
+No HTTPRoute was created, so route /sso/ on your gateway yourself.
+{{- end }}
+
+The log shows "listening" once it is up and "signed in" after each sign-in:
+  kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "phantasma.fullname" . }}

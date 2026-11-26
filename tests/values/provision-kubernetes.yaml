@@ -1,0 +1,34 @@
+# Automatic accounts with the Kubernetes password store, an HTTP directory and owner mode.
+externalUrl: https://unifi.example.com
+unifi:
+  url: https://unifi-unifi-os-server-webui.unifi.svc.cluster.local
+oidc:
+  issuer: https://idp.example.com/realms/main
+  clientId: phantasma
+  clientSecret:
+    existingSecret: phantasma-oidc
+  groupsClaim: roles
+requiredGroup: unifi-admins
+gatewayCertName: gateway.example.com
+passwords:
+  source: kubernetes
+provision:
+  enabled: true
+  provisionerUsername: provisioner
+  role: Network Admin
+  reconcileInterval: 10m
+  superAdmin:
+    mode: owner
+    ownerUsername: owner
+  directory:
+    type: http
+    url: https://directory.example.com/members
+    token:
+      existingSecret: phantasma-directory
+tls:
+  certificate:
+    enabled: true
+    issuerRef:
+      name: my-ca-issuer
+  ca:
+    secret: private-root-ca

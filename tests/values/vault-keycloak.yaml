@@ -1,0 +1,37 @@
+# Passwords from Vault, Keycloak directory, a role map from an existing ConfigMap, deny mode.
+externalUrl: https://unifi.example.com
+unifi:
+  url: https://unifi-unifi-os-server-webui.unifi.svc.cluster.local
+  host: console.example.com
+oidc:
+  issuer: https://keycloak.example.com/realms/main
+  clientId: phantasma
+  clientSecret:
+    existingSecret: phantasma-oidc
+gatewayCertName: gateway.example.com
+accounts:
+  existingConfigMap: hand-made-accounts
+passwords:
+  source: vault
+  vault:
+    addr: https://vault.vault.svc.cluster.local:8200
+    role: phantasma
+    kvMount: kv
+provision:
+  enabled: true
+  provisionerUsername: provisioner
+  roleMap:
+    existingConfigMap: phantasma-role-map
+  superAdmin:
+    mode: deny
+  directory:
+    type: keycloak
+    url: https://keycloak.example.com
+    realm: main
+    clientId: phantasma-directory
+    clientSecret:
+      existingSecret: phantasma-directory
+tls:
+  existingSecret: phantasma-tls
+  ca:
+    configMap: private-root-ca

@@ -1,0 +1,16 @@
+{{- $fa := .Values.forwardAuth }}
+{{- if $fa.referenceGrant.enabled }}
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: {{ include "phantasma.fullname" . }}-{{ .Release.Namespace }}
+  namespace: {{ include "phantasma.forwardAuthNamespace" . }}
+  labels:
+    {{- include "phantasma.labels" . | nindent 4 }}
+spec:
+  from:
+    - { group: gateway.envoyproxy.io, kind: SecurityPolicy, namespace: {{ .Release.Namespace }} }
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, namespace: {{ .Release.Namespace }} }
+  to:
+    - { group: "", kind: Service, name: {{ $fa.service.name }} }
+{{- end }}

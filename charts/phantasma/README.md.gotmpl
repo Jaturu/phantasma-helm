@@ -1,0 +1,120 @@
+{{ template "chart.header" . }}
+
+{{ template "chart.badgesSection" . }}
+
+{{ template "chart.description" . }}
+
+[phantasma](https://github.com/Jaturu/phantasma) is an authentication bridge
+that gives apps without OpenID Connect support single sign-on, using
+provisioned shadow accounts and credential injection. It works with UniFi OS
+Server. It signs people in through your OpenID Connect provider, then logs them
+in to their own local UniFi account. This chart deploys it with the settings,
+mounts and permissions described in the [phantasma docs](https://github.com/Jaturu/phantasma/blob/main/docs), and can
+also create the certificates and gateway objects around it.
+
+Nothing in the chart is tied to one identity provider. The examples use
+authentik, which is only one option.
+
+## Features
+
+- All phantasma settings as values. Optional settings are left out unless set,
+  so the app's own defaults apply.
+- Passwords from a Secret, from the Kubernetes API (with a Role limited to that
+  one Secret), or from Vault or OpenBao with a short-lived projected service account token.
+- Automatic accounts with any of the supported directories, an optional role
+  map and all three Super Admin modes.
+- Every secret comes from an existing Secret and is mounted as a file with mode
+  0440. The chart never creates or reads secret values.
+- Optional cert-manager Certificates for the server and the gateway client.
+- Optional Gateway API objects: the `/sso/` HTTPRoute with the `/login`
+  redirect, a route for the forward-auth sign-in flow, a BackendTLSPolicy and a
+  ReferenceGrant. Optional Envoy Gateway SecurityPolicy for the forward-auth
+  check.
+- Restricted Pod Security Standard: non-root, read-only root filesystem, all
+  capabilities dropped, `RuntimeDefault` seccomp.
+- Render-time checks for the setting combinations phantasma refuses at startup.
+
+## Installing
+
+```console
+helm repo add phantasma https://jaturu.github.io/phantasma-helm
+helm repo update
+helm install phantasma phantasma/phantasma --namespace unifi -f values.yaml
+```
+
+Or from the OCI registry:
+
+```console
+helm install phantasma oci://ghcr.io/jaturu/charts/phantasma --version {{ template "chart.version" . }} \
+  --namespace unifi -f values.yaml
+```
+
+Create the Secrets first: the OIDC client secret, the passwords (unless they
+come from Vault), the server certificate (unless cert-manager issues it) and
+the CA. See [Installing](https://github.com/Jaturu/phantasma-helm/blob/main/docs/installing.md).
+
+### Example: hand-made accounts
+
+```yaml
+externalUrl: https://unifi.example.com
+unifi:
+  url: https://unifi-unifi-os-server-webui.unifi.svc.cluster.local
+oidc:
+  issuer: https://auth.example.com/application/o/phantasma/
+  clientId: <client ID>
+  clientSecret:
+    existingSecret: phantasma-oidc
+requiredGroup: unifi-admins
+gatewayCertName: gateway.example.com
+accounts:
+  map:
+    alice@example.com: alice
+passwords:
+  files:
+    existingSecret: phantasma-passwords
+tls:
+  certificate:
+    enabled: true
+    issuerRef: { kind: ClusterIssuer, name: my-ca-issuer }
+  ca:
+    configMap: private-root-ca
+```
+
+### Example: automatic accounts
+
+```yaml
+passwords:
+  source: kubernetes
+provision:
+  enabled: true
+  provisionerUsername: provisioner
+  role: Network Admin
+  directory:
+    type: keycloak
+    url: https://keycloak.example.com
+    realm: main
+    clientId: phantasma-directory
+    clientSecret:
+      existingSecret: phantasma-directory
+```
+
+## Guides
+
+| Guide | Covers |
+|-------|--------|
+| [Installing](https://github.com/Jaturu/phantasma-helm/blob/main/docs/installing.md) | The phantasma setup steps, as chart values |
+| [Gateway](https://github.com/Jaturu/phantasma-helm/blob/main/docs/gateway.md) | HTTPRoutes, forward auth, mutual TLS, Envoy Gateway and other gateways |
+| [Automatic accounts](https://github.com/Jaturu/phantasma-helm/blob/main/docs/provisioning.md) | Password stores, directories, role maps, Super Admin modes |
+| [Architecture](https://github.com/Jaturu/phantasma-helm/blob/main/docs/architecture.md) | What the chart renders, mounts and permissions |
+| [Upgrading](https://github.com/Jaturu/phantasma-helm/blob/main/docs/upgrading.md) | Image pinning, chart upgrades, uninstalling |
+
+{{ template "chart.requirementsSection" . }}
+
+{{ template "chart.valuesSection" . }}
+
+## Trademarks
+
+UniFi is a trademark of Ubiquiti Inc. This project is not affiliated with or
+endorsed by Ubiquiti.
+
+{{ template "helm-docs.versionFooter" . }}
