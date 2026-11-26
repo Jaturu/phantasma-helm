@@ -14,8 +14,8 @@ Never use a moving tag such as `main` or a `major.minor` tag. An unreviewed
 image would arrive on the next pod restart.
 
 Before moving to a new UniFi OS Server release, test it on a disposable
-instance with the phantasma live tests. phantasma relies on UniFi APIs that
-Ubiquiti does not document.
+instance with the phantasma live tests. phantasma relies on UniFi's internal
+APIs, which can change between releases.
 
 ## The chart
 
