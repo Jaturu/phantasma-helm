@@ -5,6 +5,7 @@ templates:
 set:
   externalUrl: https://unifi.example.com
   unifi.url: https://unifi-webui.unifi.svc
+  unifi.certSha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
   oidc.issuer: https://idp.example.com/o/phantasma/
   oidc.clientId: phantasma
   oidc.clientSecret.existingSecret: phantasma-oidc
@@ -14,6 +15,7 @@ set:
   passwords.files.existingSecret: passwords
   tls.existingSecret: phantasma-tls
   tls.ca.configMap: private-root-ca
+  tls.clientCa.configMap: private-root-ca
 tests:
   - it: renders with the minimal settings
     template: deployment.yaml
@@ -163,6 +165,7 @@ tests:
     set:
       passwords.files.existingSecret: ""
       passwords.files.existingClaim: passwords
+      passwords.files.bindingsClaim: bindings
       provision.enabled: true
       provision.provisionerUsername: provisioner
     asserts:
@@ -289,7 +292,7 @@ tests:
       provision.provisionerUsername: provisioner
       provision.prefix: "sso/"
     asserts:
-      - failedTemplate: { errorPattern: "provision.prefix may only contain letters" }
+      - failedTemplate: { errorPattern: "provision.prefix needs 3 to 20 characters" }
 
   - it: rejects a provisioner with the managed-account prefix
     template: deployment.yaml
@@ -522,3 +525,196 @@ tests:
     set: { networkPolicy.enabled: true }
     asserts:
       - failedTemplate: { errorPattern: "networkPolicy.from must list the gateway's pods" }
+
+  # ------------------------------------------------------- UniFi certificate
+  - it: requires the UniFi certificate pin
+    template: deployment.yaml
+    set: { unifi.certSha256: "" }
+    asserts:
+      - failedTemplate: { errorPattern: "unifi.certSha256 is required unless unifi.insecureSkipVerify" }
+
+  - it: rejects the pin together with insecureSkipVerify
+    template: deployment.yaml
+    set: { unifi.insecureSkipVerify: true }
+    asserts:
+      - failedTemplate: { errorPattern: "set unifi.certSha256 or unifi.insecureSkipVerify, not both" }
+
+  - it: allows insecureSkipVerify without a pin
+    template: deployment.yaml
+    set: { unifi.certSha256: "", unifi.insecureSkipVerify: true }
+    asserts:
+      - isKind: { of: Deployment }
+
+  - it: rejects a pin that is not 64 hex characters
+    template: deployment.yaml
+    set: { unifi.certSha256: "0123456789abcdef" }
+    asserts:
+      - failedTemplate: { errorPattern: "unifi.certSha256 must be 64 hex characters" }
+
+  - it: accepts a pin written with colons
+    template: deployment.yaml
+    set: { unifi.certSha256: "01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF" }
+    asserts:
+      - isKind: { of: Deployment }
+
+  - it: rejects a plain http unifi.url
+    template: deployment.yaml
+    set: { unifi.url: http://unifi-webui.unifi.svc }
+    asserts:
+      - failedTemplate: { errorPattern: "unifi.url must start with https://" }
+
+  # ------------------------------------------------------------ client CA
+  - it: requires the client CA
+    template: deployment.yaml
+    set: { tls.clientCa.configMap: "" }
+    asserts:
+      - failedTemplate: { errorPattern: "tls.clientCa.configMap or tls.clientCa.secret is required" }
+
+  - it: rejects both client CA sources
+    template: deployment.yaml
+    set: { tls.clientCa.secret: ca }
+    asserts:
+      - failedTemplate: { errorPattern: "set tls.clientCa.configMap or tls.clientCa.secret, not both" }
+
+  # ------------------------------------------------------- binding stores
+  - it: rejects a binding Secret equal to the password Secret
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      passwords.kubernetes.bindingsSecretName: phantasma-passwords
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+    asserts:
+      - failedTemplate: { errorPattern: "bindingsSecretName must differ from passwords.kubernetes.secretName" }
+
+  - it: requires a bindings claim for files with provisioning
+    template: deployment.yaml
+    set:
+      passwords.files.existingSecret: ""
+      passwords.files.existingClaim: passwords
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+    asserts:
+      - failedTemplate: { errorPattern: "passwords.files.bindingsClaim is required" }
+
+  - it: rejects a bindings claim equal to the password claim
+    template: deployment.yaml
+    set:
+      passwords.files.existingSecret: ""
+      passwords.files.existingClaim: passwords
+      passwords.files.bindingsClaim: passwords
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+    asserts:
+      - failedTemplate: { errorPattern: "bindingsClaim must differ from passwords.files.existingClaim" }
+
+  - it: rejects a Vault bindings prefix equal to the password prefix
+    template: deployment.yaml
+    set:
+      passwords.source: vault
+      passwords.vault.addr: https://vault:8200
+      passwords.vault.role: phantasma
+      passwords.vault.pathPrefix: /shared/
+      passwords.vault.bindingsPathPrefix: shared
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+    asserts:
+      - failedTemplate: { errorPattern: "bindingsPathPrefix must differ from passwords.vault.pathPrefix" }
+
+  # ------------------------------------------------- provisioning names
+  - it: rejects a prefix shorter than 3 characters
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+      provision.prefix: "s-"
+    asserts:
+      - failedTemplate: { errorPattern: "provision.prefix needs 3 to 20 characters" }
+
+  - it: rejects a password key ending in .sub
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+      provision.provisionerPasswordKey: provisioner.sub
+    asserts:
+      - failedTemplate: { errorPattern: "provisionerPasswordKey and provision.superAdmin.ownerPasswordKey may only use" }
+
+  - it: rejects a hand-made account named like the provisioner
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      accounts.existingConfigMap: ""
+      accounts.map: { alice@example.com: provisioner }
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+    asserts:
+      - failedTemplate: { errorPattern: "must not be the provisioner, the owner, one of their password keys" }
+
+  - it: rejects a hand-made account with the managed-account prefix
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      accounts.existingConfigMap: ""
+      accounts.map: { alice@example.com: sso-alice }
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+    asserts:
+      - failedTemplate: { errorPattern: "or start with the managed-account prefix" }
+
+  - it: rejects accounts.map keys equal after lowercasing
+    template: deployment.yaml
+    set:
+      accounts.existingConfigMap: ""
+      accounts.map: { alice@example.com: alice, Alice@Example.com: alice2 }
+    asserts:
+      - failedTemplate: { errorPattern: "accounts.map lists \"alice@example.com\" more than once" }
+
+  - it: rejects a non-ASCII accounts.map key
+    template: deployment.yaml
+    set:
+      accounts.existingConfigMap: ""
+      accounts.map: { "jöe@example.com": joe }
+    asserts:
+      - failedTemplate: { errorPattern: "must be an ASCII email address" }
+
+  - it: rejects a username ending in .sub
+    template: deployment.yaml
+    set:
+      accounts.existingConfigMap: ""
+      accounts.map: { alice@example.com: alice.sub }
+    asserts:
+      - failedTemplate: { errorPattern: "ending in .sub" }
+
+  - it: rejects a negative maxRemovals
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+      provision.maxRemovals: -1
+    asserts:
+      - failedTemplate: { errorPattern: "provision.maxRemovals must be 0" }
+
+  # --------------------------------------------------------- email claim
+  - it: needs requireVerifiedEmail off for another email claim
+    template: deployment.yaml
+    set: { oidc.emailClaim: upn }
+    asserts:
+      - failedTemplate: { errorPattern: "needs oidc.requireVerifiedEmail=false" }
+
+  - it: refuses another email claim with an authentik directory
+    template: deployment.yaml
+    set:
+      oidc.emailClaim: upn
+      oidc.requireVerifiedEmail: false
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+      provision.directory.type: authentik
+      provision.directory.url: https://idp.example.com
+      provision.directory.token.existingSecret: tok
+    asserts:
+      - failedTemplate: { errorPattern: "provision.directory.type=authentik lists people by their email attribute" }

@@ -2,6 +2,7 @@
 externalUrl: https://unifi.example.com
 unifi:
   url: https://unifi-unifi-os-server-webui.unifi.svc.cluster.local
+  certSha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 oidc:
   issuer: https://idp.example.com/realms/main
   clientId: phantasma
@@ -31,4 +32,6 @@ tls:
     issuerRef:
       name: my-ca-issuer
   ca:
+    secret: private-root-ca
+  clientCa:
     secret: private-root-ca

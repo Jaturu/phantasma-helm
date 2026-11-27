@@ -14,13 +14,31 @@
       "OIDC_EMAIL_CLAIM" $v.oidc.emailClaim
       "OIDC_NAME_CLAIM" $v.oidc.nameClaim
       "OIDC_GROUPS_CLAIM" $v.oidc.groupsClaim
-      "REQUIRED_GROUP" $v.requiredGroup }}
+      "REQUIRED_GROUP" $v.requiredGroup
+      "UNIFI_CERT_SHA256" $v.unifi.certSha256 }}
+{{- if $v.unifi.insecureSkipVerify }}
+{{- $_ := set $optional "UNIFI_INSECURE_SKIP_VERIFY" "true" }}
+{{- end }}
+{{- if not $v.oidc.requireVerifiedEmail }}
+{{- $_ := set $optional "OIDC_REQUIRE_VERIFIED_EMAIL" "false" }}
+{{- end }}
 {{- if eq $source "vault" }}
 {{- $_ := set $optional "VAULT_AUTH_MOUNT" $v.passwords.vault.authMount }}
 {{- $_ := set $optional "VAULT_KV_MOUNT" $v.passwords.vault.kvMount }}
 {{- $_ := set $optional "VAULT_PATH_PREFIX" $v.passwords.vault.pathPrefix }}
 {{- end }}
 {{- if $p.enabled }}
+{{- if eq $source "kubernetes" }}
+{{- $_ := set $optional "BINDINGS_SECRET" $v.passwords.kubernetes.bindingsSecretName }}
+{{- else if eq $source "vault" }}
+{{- $_ := set $optional "VAULT_BINDINGS_PREFIX" $v.passwords.vault.bindingsPathPrefix }}
+{{- end }}
+{{- if $p.maxRemovals }}
+{{- $_ := set $optional "RECONCILE_MAX_REMOVALS" (toString (int $p.maxRemovals)) }}
+{{- end }}
+{{- if $p.allowRebind }}
+{{- $_ := set $optional "PROVISION_ALLOW_REBIND" "true" }}
+{{- end }}
 {{- $_ := set $optional "PROVISIONER_PASSWORD_KEY" $p.provisionerPasswordKey }}
 {{- $_ := set $optional "PROVISION_ROLE" $p.role }}
 {{- $_ := set $optional "PROVISION_PREFIX" $p.prefix }}
@@ -94,6 +112,7 @@ spec:
             - { name: OIDC_CLIENT_SECRET_FILE, value: /etc/phantasma/oidc/client-secret }
             - { name: GATEWAY_CERT_NAME, value: {{ $v.gatewayCertName | quote }} }
             - { name: ROOT_CA_FILE, value: /etc/phantasma/ca/ca.crt }
+            - { name: CLIENT_CA_FILE, value: /etc/phantasma/client-ca/ca.crt }
             - { name: TLS_CERT_FILE, value: /etc/phantasma/tls/tls.crt }
             - { name: TLS_KEY_FILE, value: /etc/phantasma/tls/tls.key }
             - { name: LISTEN_ADDR, value: ":8443" }
@@ -104,6 +123,9 @@ spec:
             - { name: PASSWORD_SOURCE, value: {{ $source }} }
             {{- if eq $source "files" }}
             - { name: PASSWORDS_DIR, value: /etc/phantasma/passwords }
+            {{- if $p.enabled }}
+            - { name: BINDINGS_DIR, value: /etc/phantasma/bindings }
+            {{- end }}
             {{- else if eq $source "kubernetes" }}
             - { name: PASSWORDS_SECRET, value: {{ $v.passwords.kubernetes.secretName | quote }} }
             {{- else if eq $source "vault" }}
@@ -159,12 +181,16 @@ spec:
           volumeMounts:
             - { name: oidc, mountPath: /etc/phantasma/oidc, readOnly: true }
             - { name: ca, mountPath: /etc/phantasma/ca, readOnly: true }
+            - { name: client-ca, mountPath: /etc/phantasma/client-ca, readOnly: true }
             - { name: tls, mountPath: /etc/phantasma/tls, readOnly: true }
             {{- if $hasAccounts }}
             - { name: accounts, mountPath: /etc/phantasma/accounts, readOnly: true }
             {{- end }}
             {{- if eq $source "files" }}
             - { name: passwords, mountPath: /etc/phantasma/passwords, readOnly: {{ not $v.passwords.files.existingClaim }} }
+            {{- if $p.enabled }}
+            - { name: bindings, mountPath: /etc/phantasma/bindings }
+            {{- end }}
             {{- else if eq $source "vault" }}
             - { name: vault-token, mountPath: /var/run/secrets/vault, readOnly: true }
             {{- end }}
@@ -198,6 +224,17 @@ spec:
             defaultMode: 288
             items: [{ key: {{ $v.tls.ca.key | quote }}, path: ca.crt }]
           {{- end }}
+        - name: client-ca
+          {{- if $v.tls.clientCa.configMap }}
+          configMap:
+            name: {{ $v.tls.clientCa.configMap }}
+            items: [{ key: {{ $v.tls.clientCa.key | quote }}, path: ca.crt }]
+          {{- else }}
+          secret:
+            secretName: {{ $v.tls.clientCa.secret }}
+            defaultMode: 288
+            items: [{ key: {{ $v.tls.clientCa.key | quote }}, path: ca.crt }]
+          {{- end }}
         - name: tls
           secret:
             secretName: {{ include "phantasma.tlsSecretName" . }}
@@ -221,6 +258,11 @@ spec:
             secretName: {{ $v.passwords.files.existingSecret }}
             defaultMode: 288
           {{- end }}
+        {{- if $p.enabled }}
+        - name: bindings
+          persistentVolumeClaim:
+            claimName: {{ $v.passwords.files.bindingsClaim }}
+        {{- end }}
         {{- else if eq $source "vault" }}
         - name: vault-token
           projected:

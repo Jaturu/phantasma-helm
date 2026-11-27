@@ -23,9 +23,34 @@ provisioning.
 
 | `passwords.source` | What the chart adds |
 |--------------------|---------------------|
-| `kubernetes` | Turns on the service account token. Creates a Role and RoleBinding with only `get` and `patch` on `passwords.kubernetes.secretName`, by name (`rbac.create`) |
+| `kubernetes` | Turns on the service account token. Creates a Role and RoleBinding with only `get` and `patch` on `passwords.kubernetes.secretName` and `passwords.kubernetes.bindingsSecretName`, by name (`rbac.create`) |
 | `vault` | A projected service account token with audience `passwords.vault.audience` at `/var/run/secrets/vault/token`. The token is not otherwise mounted |
-| `files` | Only with `passwords.files.existingClaim`, a writable PersistentVolumeClaim |
+| `files` | Only with `passwords.files.existingClaim`, a writable PersistentVolumeClaim, and `passwords.files.bindingsClaim`, a second one |
+
+## Binding store
+
+phantasma records which identity owns which managed account in a store apart
+from the passwords, so a reset of the passwords does not hand accounts to
+someone else.
+
+| `passwords.source` | Value | Default |
+|--------------------|-------|---------|
+| `kubernetes` | `passwords.kubernetes.bindingsSecretName` | `phantasma-bindings` |
+| `vault` | `passwords.vault.bindingsPathPrefix` | `phantasma-bindings` |
+| `files` | `passwords.files.bindingsClaim` | none, required |
+
+Each must differ from its password counterpart. With `kubernetes`, create the
+binding Secret yourself, empty, before installing. phantasma patches it and
+never creates it, so a missing Secret makes every sign-in fail. It starts
+empty and gains one key per account, so never overwrite or delete it, and keep
+it out of automated sync like the password Secret.
+
+With `vault`, the policy also needs `create`, `read` and `update` on
+`<kv>/data/<bindings prefix>/*` and `delete` on `<kv>/metadata/<bindings prefix>/*`.
+
+`provision.allowRebind: true` lets an account that lost both its password and
+its binding go to the first identity that signs in with its email. Use it
+only for recovery, as described in the phantasma guide, and turn it off again.
 
 With `kubernetes`, create the Secret yourself with only the provisioner's
 password, and keep it out of automated sync after the first apply. phantasma
@@ -89,8 +114,12 @@ at startup or which cannot work in a pod:
 - A rule without `group` or `role`
 - `mode: owner` without `ownerUsername`, or `ownerUsername` with `notify` or `deny`
 - A Super Admin rule without `fallbackRole` in `notify` mode
-- A `prefix` with characters other than letters, digits, `.`, `_` and `-`
+- A `prefix` shorter than 3 or longer than 20 characters, or with characters other than letters, digits, `.`, `_` and `-`
 - A provisioner or owner name that starts with the managed-account prefix
+- A password key with other characters, `.`, `..`, or ending in `.sub`
+- An `accounts.map` username equal to the provisioner, the owner or either password key, or starting with the prefix
+- A binding store equal to the password store, or `files` without `bindingsClaim`
+- An `oidc.emailClaim` other than `email` with directory `authentik` or `keycloak`
 - An unknown directory type, or one missing its URL, token, realm, client or ConfigMap
 - A directory URL that is not http or https
 

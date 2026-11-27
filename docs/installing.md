@@ -63,6 +63,8 @@ tls:
     issuerRef: { kind: ClusterIssuer, name: my-ca-issuer }
   ca:
     configMap: private-root-ca
+  clientCa:
+    configMap: private-root-ca
 gatewayClientCertificate:
   enabled: true
   namespace: envoy-gateway-system      # where the gateway reads it
@@ -73,6 +75,13 @@ The server certificate is issued for the Service's cluster DNS name,
 `<release>-phantasma.<namespace>.svc.cluster.local` (or `<release>.<namespace>...`
 when the release name contains `phantasma`). Without cert-manager, set
 `tls.existingSecret` to a `kubernetes.io/tls` Secret instead.
+
+`tls.ca` is trusted for the identity provider's, the directory's and Vault's
+TLS. `tls.clientCa` is trusted only for the gateway's client certificate. With
+one private CA for everything, both name the same ConfigMap. With a public
+identity provider, `tls.ca` holds public roots, and `tls.clientCa` must hold
+only the private CA that issues the gateway certificate. A public CA in
+`tls.clientCa` could issue a certificate the listener accepts.
 
 The gateway client Certificate is created in another namespace, so the release
 needs rights to write there. Leave it off and create it yourself if it does not.
@@ -106,14 +115,28 @@ the restart is up to you.
 externalUrl: https://unifi.example.com
 unifi:
   url: https://unifi-unifi-os-server-webui.unifi.svc.cluster.local
+  certSha256: <fingerprint>
 passwords:
   files:
     existingSecret: phantasma-passwords
 ```
 
-`unifi.url` is the UniFi chart's web UI Service. Check its name with
-`kubectl -n unifi get svc`. `unifi.host` defaults to the host of
+`unifi.url` is the UniFi chart's web UI Service, `https://` only. Check its
+name with `kubectl -n unifi get svc`. `unifi.host` defaults to the host of
 `externalUrl`.
+
+phantasma sends passwords to UniFi only if UniFi presents the certificate
+pinned in `unifi.certSha256`. Read the fingerprint from a pod that can reach
+the Service:
+
+```console
+openssl s_client -connect unifi-unifi-os-server-webui.unifi.svc.cluster.local:443 </dev/null 2>/dev/null \
+  | openssl x509 -noout -fingerprint -sha256
+```
+
+Colons in the output are fine. When UniFi's certificate changes, sign-in fails
+until the pin is updated. `unifi.insecureSkipVerify: true` turns the check off
+and is for testing only.
 
 ```console
 helm install phantasma phantasma/phantasma --namespace unifi -f values.yaml

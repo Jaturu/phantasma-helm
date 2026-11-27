@@ -8,7 +8,11 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [secrets]
-    resourceNames: [{{ .Values.passwords.kubernetes.secretName | quote }}]
+    resourceNames:
+      - {{ .Values.passwords.kubernetes.secretName | quote }}
+      {{- if .Values.provision.enabled }}
+      - {{ .Values.passwords.kubernetes.bindingsSecretName | quote }}
+      {{- end }}
     verbs: [get, patch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

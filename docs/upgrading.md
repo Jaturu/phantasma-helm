@@ -24,6 +24,28 @@ helm repo update
 helm upgrade phantasma phantasma/phantasma --namespace unifi -f values.yaml
 ```
 
+### From 0.1.0
+
+The release after 0.1.0 needs new values before the upgrade, or the render
+fails:
+
+- `unifi.certSha256`, the fingerprint of UniFi's certificate (see
+  [installing.md](installing.md#5-deploy)).
+- `tls.clientCa`, the CA that issues the gateway's client certificate. With one
+  private CA, set it to the same ConfigMap or Secret as `tls.ca`.
+- With provisioning, a binding store (see
+  [provisioning.md](provisioning.md#binding-store)). With `kubernetes`, create
+  the empty binding Secret before upgrading.
+
+Earlier versions kept bindings in the password store as `<username>.sub`.
+phantasma moves each one to the binding store the first time its account is
+used, with no manual step. New managed usernames carry 16 hex characters
+instead of 6. Existing accounts keep their names.
+
+Vault, the Kubernetes API and the directory are no longer followed through
+redirects, so `passwords.vault.addr` must answer directly. Email addresses with
+non-ASCII characters are refused at sign-in.
+
 Run `helm template` first and compare. A change to `accounts.map` or
 `provision.roleMap.rules` restarts the pod, which is expected. Every UniFi
 session survives a phantasma restart, since sessions belong to UniFi.
@@ -46,6 +68,7 @@ helm uninstall phantasma -n unifi
 ```
 
 The Secrets you created stay. With `passwords.source: kubernetes` and
-provisioning, the passwords Secret holds the managed accounts' passwords. Keep
-it if you may reinstall, or delete it together with the `sso-` accounts in
-UniFi. phantasma resets any managed account whose password is missing.
+provisioning, the passwords Secret holds the managed accounts' passwords and
+the binding Secret records who owns each one. Keep both if you may reinstall,
+or delete them together with the `sso-` accounts in UniFi. The phantasma
+automatic accounts guide covers recovery when either is lost.
