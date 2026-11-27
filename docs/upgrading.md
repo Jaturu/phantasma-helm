@@ -26,7 +26,7 @@ helm upgrade phantasma phantasma/phantasma --namespace unifi -f values.yaml
 
 ### From 0.1.0
 
-The release after 0.1.0 needs new values before the upgrade, or the render
+Chart 0.2.0 needs new values before the upgrade, or the render
 fails:
 
 - `unifi.certSha256`, the fingerprint of UniFi's certificate (see
