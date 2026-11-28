@@ -8,6 +8,7 @@ release:
 set:
   externalUrl: https://unifi.example.com
   unifi.url: https://unifi-webui.unifi.svc
+  unifi.certSha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
   oidc.issuer: https://idp.example.com/o/phantasma/
   oidc.clientId: phantasma
   oidc.clientSecret.existingSecret: phantasma-oidc
@@ -17,6 +18,7 @@ set:
   passwords.files.existingSecret: passwords
   tls.existingSecret: phantasma-tls
   tls.ca.configMap: private-root-ca
+  tls.clientCa.configMap: private-root-ca
 tests:
   - it: pins the image to appVersion, or a digest when set
     template: deployment.yaml
@@ -57,12 +59,14 @@ tests:
       oidc.scopes: openid email groups
       oidc.groupsClaim: roles
       oidc.emailClaim: upn
+      oidc.requireVerifiedEmail: false
       oidc.nameClaim: preferred_username
     asserts:
       - contains: { path: 'spec.template.spec.containers[0].env', content: { name: UNIFI_HOST, value: console.example.com } }
       - contains: { path: 'spec.template.spec.containers[0].env', content: { name: OIDC_SCOPES, value: openid email groups } }
       - contains: { path: 'spec.template.spec.containers[0].env', content: { name: OIDC_GROUPS_CLAIM, value: roles } }
       - contains: { path: 'spec.template.spec.containers[0].env', content: { name: OIDC_EMAIL_CLAIM, value: upn } }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: OIDC_REQUIRE_VERIFIED_EMAIL, value: "false" } }
       - contains: { path: 'spec.template.spec.containers[0].env', content: { name: OIDC_NAME_CLAIM, value: preferred_username } }
 
   - it: runs under the restricted security profile
@@ -328,3 +332,84 @@ tests:
       - equal: { path: spec.template.spec.nodeSelector, value: { kubernetes.io/os: linux } }
       - equal: { path: spec.template.spec.priorityClassName, value: high }
       - equal: { path: 'spec.template.metadata.annotations["example.com/a"]', value: b }
+
+  # ------------------------------------------ certificate pin, client CA, bindings
+  - it: passes the UniFi certificate pin
+    template: deployment.yaml
+    asserts:
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: UNIFI_CERT_SHA256, value: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef } }
+      - notContains: { path: 'spec.template.spec.containers[0].env', content: { name: UNIFI_INSECURE_SKIP_VERIFY }, any: true }
+
+  - it: passes insecureSkipVerify without a pin
+    template: deployment.yaml
+    set: { unifi.certSha256: "", unifi.insecureSkipVerify: true }
+    asserts:
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: UNIFI_INSECURE_SKIP_VERIFY, value: "true" } }
+      - notContains: { path: 'spec.template.spec.containers[0].env', content: { name: UNIFI_CERT_SHA256 }, any: true }
+
+  - it: mounts the client CA apart from the root CA
+    template: deployment.yaml
+    set: { tls.clientCa.configMap: gateway-ca }
+    asserts:
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: CLIENT_CA_FILE, value: /etc/phantasma/client-ca/ca.crt } }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: ROOT_CA_FILE, value: /etc/phantasma/ca/ca.crt } }
+      - contains: { path: 'spec.template.spec.containers[0].volumeMounts', content: { name: client-ca, mountPath: /etc/phantasma/client-ca, readOnly: true } }
+      - contains: { path: spec.template.spec.volumes, content: { name: client-ca, configMap: { name: gateway-ca, items: [{ key: ca.crt, path: ca.crt }] } } }
+
+  - it: reads the client CA from a Secret
+    template: deployment.yaml
+    set: { tls.clientCa.configMap: "", tls.clientCa.secret: gateway-ca, tls.clientCa.key: root.pem }
+    asserts:
+      - contains: { path: spec.template.spec.volumes, content: { name: client-ca, secret: { secretName: gateway-ca, defaultMode: 288, items: [{ key: root.pem, path: ca.crt }] } } }
+
+  - it: names the binding Secret with the kubernetes store and provisioning
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+    asserts:
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: BINDINGS_SECRET, value: phantasma-bindings } }
+
+  - it: leaves the binding Secret out without provisioning
+    template: deployment.yaml
+    set: { passwords.source: kubernetes }
+    asserts:
+      - notContains: { path: 'spec.template.spec.containers[0].env', content: { name: BINDINGS_SECRET }, any: true }
+
+  - it: passes the Vault bindings prefix
+    template: deployment.yaml
+    set:
+      passwords.source: vault
+      passwords.vault.addr: https://vault:8200
+      passwords.vault.role: phantasma
+      passwords.vault.bindingsPathPrefix: sso-bindings
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+    asserts:
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: VAULT_BINDINGS_PREFIX, value: sso-bindings } }
+
+  - it: mounts a bindings claim for files with provisioning
+    template: deployment.yaml
+    set:
+      passwords.files.existingSecret: ""
+      passwords.files.existingClaim: passwords
+      passwords.files.bindingsClaim: bindings
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+    asserts:
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: BINDINGS_DIR, value: /etc/phantasma/bindings } }
+      - contains: { path: 'spec.template.spec.containers[0].volumeMounts', content: { name: bindings, mountPath: /etc/phantasma/bindings } }
+      - contains: { path: spec.template.spec.volumes, content: { name: bindings, persistentVolumeClaim: { claimName: bindings } } }
+
+  - it: passes the removal limit and rebind switch
+    template: deployment.yaml
+    set:
+      passwords.source: kubernetes
+      provision.enabled: true
+      provision.provisionerUsername: provisioner
+      provision.maxRemovals: 20
+      provision.allowRebind: true
+    asserts:
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: RECONCILE_MAX_REMOVALS, value: "20" } }
+      - contains: { path: 'spec.template.spec.containers[0].env', content: { name: PROVISION_ALLOW_REBIND, value: "true" } }

@@ -33,6 +33,13 @@ unifi:
   url: ""
   # -- Host header sent to UniFi (`UNIFI_HOST`). Defaults to the host of `externalUrl`.
   host: ""
+  # -- SHA-256 fingerprint of the certificate UniFi serves, 64 hex characters, colons allowed
+  # (`UNIFI_CERT_SHA256`). Required unless `insecureSkipVerify`. Update it when UniFi's
+  # certificate changes.
+  certSha256: ""
+  # -- Skip the check of UniFi's certificate (`UNIFI_INSECURE_SKIP_VERIFY`). Whoever answers at
+  # `url` then receives the stored passwords. For testing only.
+  insecureSkipVerify: false
 
 oidc:
   # -- Required. OIDC issuer URL (`OIDC_ISSUER`). Must match the token's `iss` exactly.
@@ -46,8 +53,12 @@ oidc:
     key: client-secret
   # -- Scopes, space separated (`OIDC_SCOPES`). App default `openid email profile`.
   scopes: ""
-  # -- Claim with the email address (`OIDC_EMAIL_CLAIM`). App default `email`.
+  # -- Claim with the email address (`OIDC_EMAIL_CLAIM`). App default `email`. Any other claim
+  # needs `requireVerifiedEmail: false` and is refused with directory `authentik` or `keycloak`.
   emailClaim: ""
+  # -- Refuse sign-in unless the token has `email_verified` true (`OIDC_REQUIRE_VERIFIED_EMAIL`).
+  # Set `false` only if the provider does not send the claim and people cannot change their email.
+  requireVerifiedEmail: true
   # -- Claim with the display name (`OIDC_NAME_CLAIM`). App default `name`.
   nameClaim: ""
   # -- Claim with group or role names (`OIDC_GROUPS_CLAIM`). App default `groups`.
@@ -79,10 +90,17 @@ passwords:
     existingSecret: ""
     # -- Writable PersistentVolumeClaim instead of a Secret, needed for `files` with provisioning.
     existingClaim: ""
+    # -- Writable PersistentVolumeClaim for identity bindings (`BINDINGS_DIR`). Required with
+    # `provision.enabled`. Must not be `existingClaim`.
+    bindingsClaim: ""
   kubernetes:
     # -- Secret read and written through the API (`PASSWORDS_SECRET`). Not created by the chart.
     # Keep it out of automated sync after the first apply, it changes at runtime.
     secretName: phantasma-passwords
+    # -- Secret holding which identity owns which account, used with `provision.enabled`
+    # (`BINDINGS_SECRET`). Not created by the chart: create it empty before install, and never
+    # overwrite or delete it. Must differ from `secretName`.
+    bindingsSecretName: phantasma-bindings
   vault:
     # -- Vault or OpenBao URL, `https://` only (`VAULT_ADDR`). Trusted through `tls.ca`.
     addr: ""
@@ -94,6 +112,9 @@ passwords:
     kvMount: ""
     # -- Path under the KV mount (`VAULT_PATH_PREFIX`). App default `phantasma`.
     pathPrefix: ""
+    # -- Path under the KV mount for identity bindings, used with `provision.enabled`
+    # (`VAULT_BINDINGS_PREFIX`). App default `phantasma-bindings`. Must differ from `pathPrefix`.
+    bindingsPathPrefix: ""
     # -- Audience of the projected service account token Vault checks.
     audience: vault
     # -- Lifetime of the projected token.
@@ -113,10 +134,17 @@ provision:
   # -- UniFi role for members of `requiredGroup` without a role map (`PROVISION_ROLE`). App
   # default `Network Admin`. It must already exist in UniFi.
   role: ""
-  # -- Username prefix of managed accounts (`PROVISION_PREFIX`). App default `sso-`.
+  # -- Username prefix of managed accounts (`PROVISION_PREFIX`), 3 to 20 characters. App
+  # default `sso-`.
   prefix: ""
   # -- How often departed people are removed (`RECONCILE_INTERVAL`). App default `5m`.
   reconcileInterval: ""
+  # -- Most accounts one reconcile run may remove (`RECONCILE_MAX_REMOVALS`). `0` leaves the app
+  # default `100`.
+  maxRemovals: 0
+  # -- Let an account that lost both its password and its binding go to the first identity that
+  # signs in with its email (`PROVISION_ALLOW_REBIND`). Recovery only.
+  allowRebind: false
   roleMap:
     # -- Rules mapping groups to UniFi roles and groups (`ROLE_MAP_FILE`), first match wins:
     # `[{ group: unifi-admins, role: Network Admin, unifiGroups: [Network Team] }]`.
@@ -184,13 +212,28 @@ tls:
     # -- Renewal time before expiry. phantasma reloads the files, no restart needed.
     renewBefore: 240h
   ca:
-    # -- ConfigMap with the CA for gateway client certificates, the provider's and Vault's TLS
+    # -- ConfigMap with the CA for the provider's, the directory's and Vault's TLS
     # (`ROOT_CA_FILE`). Set this or `secret`.
     configMap: ""
     # -- Secret with the CA instead of a ConfigMap.
     secret: ""
     # -- Key holding the CA certificate.
     key: ca.crt
+  clientCa:
+    # -- ConfigMap with the CA that issues the gateway's client certificate (`CLIENT_CA_FILE`).
+    # Set this or `secret`. May be the same as `tls.ca` when one private CA signs everything.
+    # Keep public CAs out of it.
+    configMap: ""
+    # -- Secret with the CA instead of a ConfigMap.
+    secret: ""
+    # -- Key holding the CA certificate.
+    key: ca.crt
+  backendCa:
+    # -- ConfigMap with the CA that issued phantasma's server certificate, for the gateway's
+    # check in the BackendTLSPolicy. Required with `backendTLSPolicy.enabled`. Set this or `secret`.
+    configMap: ""
+    # -- Secret with the CA instead of a ConfigMap. Key `ca.crt`, as Gateway API expects.
+    secret: ""
 
 # Client certificate the gateway presents to phantasma, as a cert-manager Certificate.
 gatewayClientCertificate:
@@ -287,8 +330,8 @@ serviceAccount:
   annotations: {}
 
 rbac:
-  # -- With `passwords.source: kubernetes`, create a Role allowing `get` and `patch` on that
-  # one Secret and nothing else.
+  # -- With `passwords.source: kubernetes`, create a Role allowing `get` and `patch` on the
+  # password Secret, and with `provision.enabled` the binding Secret, and nothing else.
   create: true
 
 # -- Pod annotations.

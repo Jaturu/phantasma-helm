@@ -42,9 +42,11 @@ in memory.
 |------|--------|---------|
 | `/etc/phantasma/oidc/client-secret` | `oidc.clientSecret` | `OIDC_CLIENT_SECRET_FILE` |
 | `/etc/phantasma/ca/ca.crt` | `tls.ca` | `ROOT_CA_FILE` |
+| `/etc/phantasma/client-ca/ca.crt` | `tls.clientCa` | `CLIENT_CA_FILE` |
 | `/etc/phantasma/tls/tls.crt`, `tls.key` | `tls` | `TLS_CERT_FILE`, `TLS_KEY_FILE` |
 | `/etc/phantasma/accounts/accounts.json` | `accounts` | `ACCOUNTS_FILE` |
 | `/etc/phantasma/passwords/` | `passwords.files` | `PASSWORDS_DIR` |
+| `/etc/phantasma/bindings/` | `passwords.files.bindingsClaim` | `BINDINGS_DIR` |
 | `/var/run/secrets/vault/token` | projected token | `VAULT_JWT_FILE` |
 | `/etc/phantasma/role-map/role-map.json` | `provision.roleMap` | `ROLE_MAP_FILE` |
 | `/etc/phantasma/directory/token` or `client-secret` | `provision.directory` | `DIRECTORY_TOKEN_FILE`, `DIRECTORY_CLIENT_SECRET_FILE` |

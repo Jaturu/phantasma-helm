@@ -83,8 +83,18 @@ backendTLSPolicy:
   # apiVersion: gateway.networking.k8s.io/v1alpha3   # if your Gateway API install serves only that
 ```
 
-The BackendTLSPolicy verifies the server certificate against `tls.ca` and the
-Service's cluster DNS name. The client certificate goes into the `EnvoyProxy`
+The BackendTLSPolicy verifies the server certificate against `tls.backendCa`,
+the CA that issued it, and the Service's cluster DNS name. Set it whenever the
+policy is on:
+
+```yaml
+tls:
+  backendCa:
+    configMap: private-root-ca
+```
+
+`tls.ca` is not used here, because with a public identity provider it holds
+public roots. The client certificate goes into the `EnvoyProxy`
 config your gateway uses, which the chart does not manage because it is shared
 by every app on the gateway:
 

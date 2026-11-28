@@ -2,6 +2,7 @@
 externalUrl: https://unifi.example.com
 unifi:
   url: https://unifi-unifi-os-server-webui.unifi.svc.cluster.local
+  certSha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 oidc:
   issuer: https://idp.example.com/application/o/phantasma/
   clientId: phantasma
@@ -18,4 +19,6 @@ passwords:
 tls:
   existingSecret: phantasma-tls
   ca:
+    configMap: private-root-ca
+  clientCa:
     configMap: private-root-ca

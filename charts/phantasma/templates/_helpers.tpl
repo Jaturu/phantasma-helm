@@ -112,16 +112,39 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- fail "externalUrl must start with https://" -}}
 {{- end -}}
 {{- if not $v.unifi.url -}}{{- fail "unifi.url is required" -}}{{- end -}}
+{{- if not (hasPrefix "https://" $v.unifi.url) -}}{{- fail "unifi.url must start with https://" -}}{{- end -}}
+{{- if and $v.unifi.certSha256 $v.unifi.insecureSkipVerify -}}
+{{- fail "set unifi.certSha256 or unifi.insecureSkipVerify, not both" -}}
+{{- end -}}
+{{- if not (or $v.unifi.certSha256 $v.unifi.insecureSkipVerify) -}}
+{{- fail "unifi.certSha256 is required unless unifi.insecureSkipVerify" -}}
+{{- end -}}
+{{- if and $v.unifi.certSha256 (not (regexMatch "^[0-9A-Fa-f]{64}$" (replace ":" "" (toString $v.unifi.certSha256)))) -}}
+{{- fail "unifi.certSha256 must be 64 hex characters, colons allowed" -}}
+{{- end -}}
+{{- $emailClaim := default "email" $v.oidc.emailClaim -}}
+{{- if and (ne $emailClaim "email") $v.oidc.requireVerifiedEmail -}}
+{{- fail "oidc.emailClaim other than email needs oidc.requireVerifiedEmail=false, email_verified only describes email" -}}
+{{- end -}}
 {{- if not $v.oidc.issuer -}}{{- fail "oidc.issuer is required" -}}{{- end -}}
 {{- if not $v.oidc.clientId -}}{{- fail "oidc.clientId is required" -}}{{- end -}}
 {{- if not $v.oidc.clientSecret.existingSecret -}}{{- fail "oidc.clientSecret.existingSecret is required" -}}{{- end -}}
 {{- if and $v.accounts.map $v.accounts.existingConfigMap -}}
 {{- fail "set accounts.map or accounts.existingConfigMap, not both" -}}
 {{- end -}}
+{{- $seen := dict -}}
 {{- range $email, $user := $v.accounts.map -}}
-{{- if not (regexMatch "^[A-Za-z0-9._-]+$" (toString $user)) -}}
-{{- fail (printf "accounts.map: username %q for %s may only contain letters, digits, '.', '_' and '-'" (toString $user) $email) -}}
+{{- if not (include "phantasma.validKey" (toString $user)) -}}
+{{- fail (printf "accounts.map: username %q for %s may only contain letters, digits, '.', '_' and '-', up to 64, not '.', '..' or ending in .sub" (toString $user) $email) -}}
 {{- end -}}
+{{- $key := lower (trim $email) -}}
+{{- if not (regexMatch "^[[:ascii:]]*@[[:ascii:]]*$" $key) -}}
+{{- fail (printf "accounts.map: key %q must be an ASCII email address" $email) -}}
+{{- end -}}
+{{- if hasKey $seen $key -}}
+{{- fail (printf "accounts.map lists %q more than once" $key) -}}
+{{- end -}}
+{{- $_ := set $seen $key true -}}
 {{- end -}}
 {{- $hasRoleMap := include "phantasma.hasRoleMap" . -}}
 {{- if and (not $v.requiredGroup) (not $hasRoleMap) -}}
@@ -146,6 +169,18 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if not (or $v.tls.ca.configMap $v.tls.ca.secret) -}}
 {{- fail "tls.ca.configMap or tls.ca.secret is required" -}}
 {{- end -}}
+{{- if and $v.tls.clientCa.configMap $v.tls.clientCa.secret -}}
+{{- fail "set tls.clientCa.configMap or tls.clientCa.secret, not both" -}}
+{{- end -}}
+{{- if not (or $v.tls.clientCa.configMap $v.tls.clientCa.secret) -}}
+{{- fail "tls.clientCa.configMap or tls.clientCa.secret is required: the CA that issues the gateway's client certificate" -}}
+{{- end -}}
+{{- if and $v.tls.backendCa.configMap $v.tls.backendCa.secret -}}
+{{- fail "set tls.backendCa.configMap or tls.backendCa.secret, not both" -}}
+{{- end -}}
+{{- if and $v.backendTLSPolicy.enabled (not (or $v.tls.backendCa.configMap $v.tls.backendCa.secret)) -}}
+{{- fail "tls.backendCa.configMap or tls.backendCa.secret is required when backendTLSPolicy.enabled: the CA that issued phantasma's server certificate" -}}
+{{- end -}}
 {{- if and $v.gatewayClientCertificate.enabled (not (or $v.gatewayClientCertificate.issuerRef.name $v.tls.certificate.issuerRef.name)) -}}
 {{- fail "gatewayClientCertificate.issuerRef.name or tls.certificate.issuerRef.name is required when gatewayClientCertificate.enabled" -}}
 {{- end -}}
@@ -164,14 +199,39 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if and $v.provision.enabled $v.passwords.files.existingSecret -}}
 {{- fail "provision.enabled needs a writable password store: a Secret volume is read-only. Use passwords.source kubernetes or vault, or passwords.files.existingClaim" -}}
 {{- end -}}
+{{- if $v.provision.enabled -}}
+{{- if not $v.passwords.files.bindingsClaim -}}
+{{- fail "passwords.files.bindingsClaim is required with provision.enabled and passwords.source=files" -}}
 {{- end -}}
-{{- if and (eq $source "kubernetes") (not $v.passwords.kubernetes.secretName) -}}
+{{- if eq $v.passwords.files.bindingsClaim $v.passwords.files.existingClaim -}}
+{{- fail "passwords.files.bindingsClaim must differ from passwords.files.existingClaim" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if eq $source "kubernetes" -}}
+{{- if not $v.passwords.kubernetes.secretName -}}
 {{- fail "passwords.kubernetes.secretName is required with passwords.source=kubernetes" -}}
+{{- end -}}
+{{- if $v.provision.enabled -}}
+{{- if not $v.passwords.kubernetes.bindingsSecretName -}}
+{{- fail "passwords.kubernetes.bindingsSecretName is required with provision.enabled and passwords.source=kubernetes" -}}
+{{- end -}}
+{{- if eq $v.passwords.kubernetes.bindingsSecretName $v.passwords.kubernetes.secretName -}}
+{{- fail "passwords.kubernetes.bindingsSecretName must differ from passwords.kubernetes.secretName" -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- if eq $source "vault" -}}
 {{- if not $v.passwords.vault.addr -}}{{- fail "passwords.vault.addr is required with passwords.source=vault" -}}{{- end -}}
 {{- if not (hasPrefix "https://" $v.passwords.vault.addr) -}}{{- fail "passwords.vault.addr must start with https://" -}}{{- end -}}
 {{- if not $v.passwords.vault.role -}}{{- fail "passwords.vault.role is required with passwords.source=vault" -}}{{- end -}}
+{{- if $v.provision.enabled -}}
+{{- $pw := trimAll "/" (default "phantasma" $v.passwords.vault.pathPrefix) -}}
+{{- $bind := trimAll "/" (default "phantasma-bindings" $v.passwords.vault.bindingsPathPrefix) -}}
+{{- if eq $pw $bind -}}
+{{- fail "passwords.vault.bindingsPathPrefix must differ from passwords.vault.pathPrefix" -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- /* Replicas */ -}}
 {{- if lt (int $v.replicaCount) 1 -}}
@@ -223,8 +283,25 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- fail "set provision.roleMap.rules or provision.roleMap.existingConfigMap, not both" -}}
 {{- end -}}
 {{- $prefix := default "sso-" $p.prefix -}}
-{{- if not (regexMatch "^[A-Za-z0-9._-]+$" $prefix) -}}
-{{- fail "provision.prefix may only contain letters, digits, '.', '_' and '-'" -}}
+{{- if not (regexMatch "^[A-Za-z0-9._-]{3,20}$" $prefix) -}}
+{{- fail "provision.prefix needs 3 to 20 characters from letters, digits, '.', '_' and '-'" -}}
+{{- end -}}
+{{- $provKey := default $p.provisionerUsername $p.provisionerPasswordKey -}}
+{{- $ownerKey := default $p.superAdmin.ownerUsername $p.superAdmin.ownerPasswordKey -}}
+{{- if or (not (include "phantasma.validKey" $provKey)) (and $ownerKey (not (include "phantasma.validKey" $ownerKey))) -}}
+{{- fail "provision.provisionerPasswordKey and provision.superAdmin.ownerPasswordKey may only use letters, digits, '.', '_' and '-', not '.', '..' or ending in .sub" -}}
+{{- end -}}
+{{- $reserved := compact (list $p.provisionerUsername $p.superAdmin.ownerUsername $provKey $ownerKey) -}}
+{{- range $email, $user := .Values.accounts.map -}}
+{{- if or (has (toString $user) $reserved) (hasPrefix $prefix (toString $user)) -}}
+{{- fail (printf "accounts.map: account for %s must not be the provisioner, the owner, one of their password keys, or start with the managed-account prefix %q" $email $prefix) -}}
+{{- end -}}
+{{- end -}}
+{{- if lt (int $p.maxRemovals) 0 -}}
+{{- fail "provision.maxRemovals must be 0 (app default) or more" -}}
+{{- end -}}
+{{- if and (has $p.directory.type (list "authentik" "keycloak")) (ne (default "email" .Values.oidc.emailClaim) "email") -}}
+{{- fail (printf "provision.directory.type=%s lists people by their email attribute, so oidc.emailClaim must be email" $p.directory.type) -}}
 {{- end -}}
 {{- if hasPrefix $prefix $p.provisionerUsername -}}
 {{- fail (printf "provision.provisionerUsername must not start with the managed-account prefix %q" $prefix) -}}
@@ -271,6 +348,11 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if and (eq $d.type "file") (not $d.file.existingConfigMap) -}}
 {{- fail "provision.directory.file.existingConfigMap is required with provision.directory.type=file" -}}
 {{- end -}}
+{{- end }}
+
+{{/* A UniFi username or password-store key phantasma accepts: "true" or empty */}}
+{{- define "phantasma.validKey" -}}
+{{- if and (regexMatch "^[A-Za-z0-9._-]{1,64}$" .) (ne . ".") (ne . "..") (not (hasSuffix ".sub" .)) }}true{{ end -}}
 {{- end }}
 
 {{/* Directory token Secret, when the directory type reads one */}}

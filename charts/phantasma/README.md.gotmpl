@@ -19,8 +19,8 @@ authentik, which is only one option.
 
 - All phantasma settings as values. Optional settings are left out unless set,
   so the app's own defaults apply.
-- Passwords from a Secret, from the Kubernetes API (with a Role limited to that
-  one Secret), or from Vault or OpenBao with a short-lived projected service account token.
+- Passwords from a Secret, from the Kubernetes API (with a Role limited to the
+  Secrets it uses), or from Vault or OpenBao with a short-lived projected service account token.
 - Automatic accounts with any of the supported directories, an optional role
   map and all three Super Admin modes.
 - Every secret comes from an existing Secret and is mounted as a file with mode
@@ -51,7 +51,8 @@ helm install phantasma oci://ghcr.io/jaturu/charts/phantasma --version {{ templa
 
 Create the Secrets first: the OIDC client secret, the passwords (unless they
 come from Vault), the server certificate (unless cert-manager issues it) and
-the CA. See [Installing](https://github.com/Jaturu/phantasma-helm/blob/main/docs/installing.md).
+the CAs. With automatic accounts and the Kubernetes store, also create the
+empty binding Secret. See [Installing](https://github.com/Jaturu/phantasma-helm/blob/main/docs/installing.md).
 
 ### Example: hand-made accounts
 
@@ -59,6 +60,7 @@ the CA. See [Installing](https://github.com/Jaturu/phantasma-helm/blob/main/docs
 externalUrl: https://unifi.example.com
 unifi:
   url: https://unifi-unifi-os-server-webui.unifi.svc.cluster.local
+  certSha256: <fingerprint of UniFi's certificate>
 oidc:
   issuer: https://auth.example.com/application/o/phantasma/
   clientId: <client ID>
@@ -77,6 +79,8 @@ tls:
     enabled: true
     issuerRef: { kind: ClusterIssuer, name: my-ca-issuer }
   ca:
+    configMap: private-root-ca
+  clientCa:
     configMap: private-root-ca
 ```
 

@@ -6,7 +6,7 @@ description: >-
 type: application
 
 # Chart version (SemVer), bump on every chart change.
-version: 0.1.0
+version: 0.2.0
 
 # phantasma release the chart is tested against. The default image tag.
 appVersion: "0.1.0"

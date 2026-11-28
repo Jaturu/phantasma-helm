@@ -2,6 +2,7 @@
 externalUrl: https://unifi.example.com
 unifi:
   url: https://unifi-unifi-os-server-webui.unifi.svc.cluster.local
+  certSha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
   host: console.example.com
 oidc:
   issuer: https://keycloak.example.com/realms/main
@@ -34,4 +35,6 @@ provision:
 tls:
   existingSecret: phantasma-tls
   ca:
+    configMap: private-root-ca
+  clientCa:
     configMap: private-root-ca
