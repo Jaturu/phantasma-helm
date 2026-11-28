@@ -5,6 +5,33 @@ entries:
       artifacthub.io/license: MIT
     apiVersion: v2
     appVersion: 0.1.0
+    created: "2026-11-28T16:44:30.942482386Z"
+    description: Authentication bridge that gives apps without OpenID Connect support
+      single sign-on through provisioned shadow accounts. Works with UniFi OS Server.
+    digest: 0731b78ca7f1f2032d3767472d236ddbb943788fa075e8b4b340ff0b7983a167
+    home: https://github.com/Jaturu/phantasma-helm
+    keywords:
+    - sso
+    - authentication
+    - unifi
+    - oidc
+    - openid-connect
+    kubeVersion: '>=1.29.0-0'
+    maintainers:
+    - name: Jaturu
+      url: https://github.com/Jaturu
+    name: phantasma
+    sources:
+    - https://github.com/Jaturu/phantasma-helm
+    - https://github.com/Jaturu/phantasma
+    type: application
+    urls:
+    - https://github.com/Jaturu/phantasma-helm/releases/download/phantasma-0.2.0/phantasma-0.2.0.tgz
+    version: 0.2.0
+  - annotations:
+      artifacthub.io/license: MIT
+    apiVersion: v2
+    appVersion: 0.1.0
     created: "2026-11-26T15:07:42.423752959Z"
     description: Authentication bridge that gives apps without OpenID Connect support
       single sign-on through provisioned shadow accounts. Works with UniFi OS Server.
@@ -28,4 +55,4 @@ entries:
     urls:
     - https://github.com/Jaturu/phantasma-helm/releases/download/phantasma-0.1.0/phantasma-0.1.0.tgz
     version: 0.1.0
-generated: "2026-11-26T15:07:42.422657296Z"
+generated: "2026-11-28T16:44:30.942489817Z"
