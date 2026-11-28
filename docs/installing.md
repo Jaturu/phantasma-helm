@@ -51,7 +51,7 @@ in [Other identity providers and gateways](https://github.com/Jaturu/phantasma/b
 ## 3. Certificates
 
 phantasma needs a server certificate and accepts only a client certificate from
-`tls.ca` that carries `gatewayCertName`.
+`tls.clientCa` that carries `gatewayCertName`.
 
 With cert-manager:
 

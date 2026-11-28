@@ -228,6 +228,12 @@ tls:
     secret: ""
     # -- Key holding the CA certificate.
     key: ca.crt
+  backendCa:
+    # -- ConfigMap with the CA that issued phantasma's server certificate, for the gateway's
+    # check in the BackendTLSPolicy. Required with `backendTLSPolicy.enabled`. Set this or `secret`.
+    configMap: ""
+    # -- Secret with the CA instead of a ConfigMap. Key `ca.crt`, as Gateway API expects.
+    secret: ""
 
 # Client certificate the gateway presents to phantasma, as a cert-manager Certificate.
 gatewayClientCertificate:

@@ -40,6 +40,8 @@ tls:
     configMap: private-root-ca
   clientCa:
     configMap: private-root-ca
+  backendCa:
+    configMap: private-root-ca
 gatewayClientCertificate:
   enabled: true
   namespace: envoy-gateway-system

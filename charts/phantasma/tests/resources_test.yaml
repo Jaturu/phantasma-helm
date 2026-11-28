@@ -235,7 +235,7 @@ tests:
   # ------------------------------------------------------ BackendTLSPolicy
   - it: verifies phantasma's certificate against the CA
     template: backendtlspolicy.yaml
-    set: { backendTLSPolicy.enabled: true }
+    set: { backendTLSPolicy.enabled: true, tls.backendCa.configMap: private-root-ca }
     asserts:
       - equal: { path: apiVersion, value: gateway.networking.k8s.io/v1 }
       - equal: { path: spec.targetRefs, value: [{ group: "", kind: Service, name: sso-phantasma }] }
@@ -247,11 +247,16 @@ tests:
     set:
       backendTLSPolicy.enabled: true
       backendTLSPolicy.apiVersion: gateway.networking.k8s.io/v1alpha3
-      tls.ca.configMap: ""
-      tls.ca.secret: root-ca
+      tls.backendCa.secret: root-ca
     asserts:
       - equal: { path: apiVersion, value: gateway.networking.k8s.io/v1alpha3 }
       - equal: { path: spec.validation.caCertificateRefs, value: [{ group: "", kind: Secret, name: root-ca }] }
+
+  - it: does not use tls.ca for the gateway's check
+    template: backendtlspolicy.yaml
+    set: { backendTLSPolicy.enabled: true, tls.ca.configMap: public-roots, tls.backendCa.configMap: private-root-ca }
+    asserts:
+      - equal: { path: spec.validation.caCertificateRefs, value: [{ group: "", kind: ConfigMap, name: private-root-ca }] }
 
   # ------------------------------------------- ReferenceGrant, SecurityPolicy
   - it: grants this namespace access to the forward-auth Service

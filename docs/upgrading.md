@@ -33,6 +33,8 @@ fails:
   [installing.md](installing.md#5-deploy)).
 - `tls.clientCa`, the CA that issues the gateway's client certificate. With one
   private CA, set it to the same ConfigMap or Secret as `tls.ca`.
+- With `backendTLSPolicy.enabled`, `tls.backendCa`, the CA that issued
+  phantasma's server certificate. The policy no longer uses `tls.ca`.
 - With provisioning, a binding store (see
   [provisioning.md](provisioning.md#binding-store)). With `kubernetes`, create
   the empty binding Secret before upgrading.

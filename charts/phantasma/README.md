@@ -227,6 +227,8 @@ Kubernetes: `>=1.29.0-0`
 | serviceAccount.annotations | object | `{}` | ServiceAccount annotations. |
 | serviceAccount.create | bool | `true` | Create a ServiceAccount. |
 | serviceAccount.name | string | `""` | Name. Defaults to the full name, or `default` when not created. |
+| tls.backendCa.configMap | string | `""` | ConfigMap with the CA that issued phantasma's server certificate, for the gateway's check in the BackendTLSPolicy. Required with `backendTLSPolicy.enabled`. Set this or `secret`. |
+| tls.backendCa.secret | string | `""` | Secret with the CA instead of a ConfigMap. Key `ca.crt`, as Gateway API expects. |
 | tls.ca.configMap | string | `""` | ConfigMap with the CA for the provider's, the directory's and Vault's TLS (`ROOT_CA_FILE`). Set this or `secret`. |
 | tls.ca.key | string | `"ca.crt"` | Key holding the CA certificate. |
 | tls.ca.secret | string | `""` | Secret with the CA instead of a ConfigMap. |

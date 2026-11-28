@@ -718,3 +718,16 @@ tests:
       provision.directory.token.existingSecret: tok
     asserts:
       - failedTemplate: { errorPattern: "provision.directory.type=authentik lists people by their email attribute" }
+
+  # ------------------------------------------------------------ backend CA
+  - it: requires the backend CA with the BackendTLSPolicy
+    template: deployment.yaml
+    set: { backendTLSPolicy.enabled: true }
+    asserts:
+      - failedTemplate: { errorPattern: "tls.backendCa.configMap or tls.backendCa.secret is required when backendTLSPolicy.enabled" }
+
+  - it: rejects both backend CA sources
+    template: deployment.yaml
+    set: { tls.backendCa.configMap: ca, tls.backendCa.secret: ca }
+    asserts:
+      - failedTemplate: { errorPattern: "set tls.backendCa.configMap or tls.backendCa.secret, not both" }

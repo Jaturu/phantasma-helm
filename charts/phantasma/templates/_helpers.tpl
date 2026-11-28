@@ -175,6 +175,12 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if not (or $v.tls.clientCa.configMap $v.tls.clientCa.secret) -}}
 {{- fail "tls.clientCa.configMap or tls.clientCa.secret is required: the CA that issues the gateway's client certificate" -}}
 {{- end -}}
+{{- if and $v.tls.backendCa.configMap $v.tls.backendCa.secret -}}
+{{- fail "set tls.backendCa.configMap or tls.backendCa.secret, not both" -}}
+{{- end -}}
+{{- if and $v.backendTLSPolicy.enabled (not (or $v.tls.backendCa.configMap $v.tls.backendCa.secret)) -}}
+{{- fail "tls.backendCa.configMap or tls.backendCa.secret is required when backendTLSPolicy.enabled: the CA that issued phantasma's server certificate" -}}
+{{- end -}}
 {{- if and $v.gatewayClientCertificate.enabled (not (or $v.gatewayClientCertificate.issuerRef.name $v.tls.certificate.issuerRef.name)) -}}
 {{- fail "gatewayClientCertificate.issuerRef.name or tls.certificate.issuerRef.name is required when gatewayClientCertificate.enabled" -}}
 {{- end -}}
