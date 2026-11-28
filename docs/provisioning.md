@@ -1,8 +1,9 @@
 # Automatic accounts
 
 With `provision.enabled`, phantasma creates a UniFi account on a person's first
-sign-in and removes it after they leave the mapped groups. This is [Step 10](https://github.com/Jaturu/phantasma/blob/main/docs/automatic-accounts.md) of
-the phantasma guide, which explains the behavior and the risks of each
+sign-in and removes it after they leave the mapped groups. This is the recommended way to manage accounts. The phantasma
+[Automatic accounts](https://github.com/Jaturu/phantasma/blob/main/docs/automatic-accounts.md)
+page explains the behavior and the risks of each
 choice. This page covers the chart values.
 
 ```yaml
